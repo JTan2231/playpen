@@ -14,7 +14,7 @@ public:
         int samples = 0, keyframes = 0;
         double rate() const { return keyframes ? double(samples)/keyframes : 0; }
     };
-    enum class Stop { none, diminishing, insufficient, limit };
+    enum class Stop { none, diminishing, insufficient };
 
     explicit SurveySearch(double minGain = defaultMinGain) : minGain(minGain) {}
 
@@ -44,8 +44,6 @@ public:
             stop = Stop::insufficient;
         } else if (passes.size() > 1 && relativeGain() <= minGain) {
             stop = Stop::diminishing;
-        } else if (passes.size() >= maxPasses) {
-            stop = Stop::limit;
         }
         current = {};
         quarters = {};

@@ -1,18 +1,24 @@
 #pragma once
 
 #include "scenarios.hpp"
+#include "../robots/lidar.hpp"
 
 namespace demo {
 
-constexpr double roomRadiusX = 3.4, roomRadiusY = 1.85, roomHeight = 2.0;
+constexpr double roomRadiusX = 4.5, roomRadiusY = 1.25, roomHeight = 2.0;
 constexpr int orbitStart = ticksAt(3200), orbitEnd = ticksAt(20000);
 constexpr int passTicks = orbitEnd - orbitStart, decisionTick = ticksAt(19000);
-constexpr int maxPasses = 6, legTicks = passTicks/6, returnTicks = 6*tickRate;
+constexpr int legTicks = passTicks/6, returnTicks = 6*tickRate;
 constexpr int hintLifetime = tickRate/2;
+inline const robots::Stream<robots::LidarScan> lidar{"lidar"};
 
-// Survey limits relative to the pad. Any straight segment
-// between two points in this box clears the clutter and the walls.
-constexpr sim::Vec3 surveyMin{-0.8,-2.2,roomHeight}, surveyMax{2*roomRadiusX+0.8,2.2,roomHeight+1};
+// Only the baseline corridor is known clear before any observations.
+constexpr sim::Vec3 surveyMin{-0.8,-roomRadiusY,roomHeight};
+constexpr sim::Vec3 surveyMax{2*roomRadiusX+0.8,roomRadiusY,roomHeight+1};
+inline bool inSurvey(sim::Vec3 p) {
+    return p.x >= surveyMin.x && p.x <= surveyMax.x && p.y >= surveyMin.y &&
+           p.y <= surveyMax.y && p.z >= surveyMin.z && p.z <= surveyMax.z;
+}
 // With the smooth transit profile, bound peak speed below 1.9 m/s and
 // peak turn rate below 41 degrees/s over each 2.8 s survey leg.
 constexpr double maxStep = 2.8, maxTurn = sim::pi/3;

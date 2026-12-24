@@ -151,13 +151,16 @@ Levels consensus(Levels& samples) {
 } // namespace
 
 std::optional<int> RoomScan::read(const robots::Sample<robots::ImuReading>& motion,
-                                  const robots::Sample<RgbFrame>* image) {
+                                  const robots::Sample<RgbFrame>* image,
+                                  const robots::Sample<robots::LidarScan>* ranges) {
     pose.update(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
     const auto& frame = *image;
     if (frame.tick <= pose.frameTick || frame.tick != pose.tick) return std::nullopt;
     pose.frameTick = frame.tick;
     ++frameCount;
+    if (ranges && ranges->tick == frame.tick)
+        navigation.observe(pose.position,pose.orientation,ranges->value);
     const Vec3 origin = pose.position + pose.orientation.rotate(lens.offset);
     // Wait for parallax. Use two supporting views on opposite sides
     // of the reference frame without storing a flight's worth of RGB.
@@ -247,9 +250,10 @@ int RoomScan::viewScore() const {
                         pose.orientation*lens.rotation);
 }
 
-Viewpoint RoomScan::nextView() const {
+Viewpoint RoomScan::nextView(std::optional<Viewpoint> start) const {
     const Vec3 front = pose.orientation.rotate({1,0,0});
-    return survey.nextView({pose.position,std::atan2(front.y,front.x)},lens);
+    return survey.nextView(start.value_or(Viewpoint{pose.position,std::atan2(front.y,front.x)}),
+                           lens,navigation);
 }
 
 // Use the same plane support test for online discovery and the final model.

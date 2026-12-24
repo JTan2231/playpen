@@ -1,20 +1,19 @@
 #pragma once
 
 #include "control.hpp"
+#include "indoor.hpp"
 #include "scenarios.hpp"
+#include <bitset>
 #include <cassert>
 
 namespace demo {
-
-// Placement of the launch marker and quad in the simulator's world.
-constexpr sim::Vec3 roomPad{-roomRadiusX, 0, 0};
-constexpr sim::Vec3 roomStart{roomPad.x, roomPad.y, robots::Quadcopter::halfHeight};
 
 struct Scene {
     static constexpr int hz = tickRate, duration = 24;
     static constexpr double dt = 1.0 / hz;
 
     sim::World world;
+    IndoorLayout indoor;
     robots::Rover rover;
     robots::Quadcopter quad;
     int ticks = 0;
@@ -26,8 +25,11 @@ struct Scene {
     double time() const { return ticks * dt; }
     int passes() const { return pilot.passes; }
     bool returning() const { return pilot.returnStart >= 0; }
+    int returnDuration() const { return returning() ? pilot.descentTick()-pilot.returnStart : 0; }
     int endTick() const { return duration*hz + pilot.descentTick() - orbitEnd; }
     bool landingCommand() const { return pilot.landingCommand; }
+    bool unsafeHint() const { return pilot.unsafeHint; }
+    std::size_t spacesVisited() const { return visited.count(); }
     bool hasRover() const { return !scenario || !scenario->room; }
     const sim::Body& car() const { assert(hasRover()); return world.bodies.front(); }
     const sim::Body& drone() const { return world.bodies[quadIndex()]; }
@@ -38,6 +40,7 @@ struct Scene {
     void step(const std::optional<ScanHint>& hint = {});
 
 private:
+    std::bitset<Room::maxSpaces> visited;
     Driver driver;
     Pilot pilot;
     std::size_t quadIndex() const { return hasRover() ? 1 : 0; }

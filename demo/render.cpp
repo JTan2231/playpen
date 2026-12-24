@@ -12,53 +12,108 @@ constexpr Color rubber = 0x222733, steel = 0x535e6b;
 constexpr Color fault = 0xff5250;
 const Quat sideways = Quat::axisAngle({1,0,0}, pi/2);
 
-void drawRoom(Raster& r, const std::vector<Box>& map, const Room& room) {
-    const RoomTexture texture{room.seed};
+// Fit the projected corners of the individual spaces. Using one enclosing
+// box would leave a lot of empty space on an L-shaped floor plan.
+void fitIndoor(Raster& r, const IndoorLayout& indoor) {
+    r.originX = r.originY = 0;
+    r.scale = 0.5; // One sample per metre.
+    Vec3 lo = r.project(indoor.spaces.front().center), hi = lo;
+    for (const auto& space : indoor.spaces) {
+        const auto h = space.half;
+        for (int x : {-1,1}) for (int y : {-1,1}) for (int z : {-1,1}) {
+            const Vec3 p = r.project(space.center + Vec3{x*h.x,y*h.y,z*h.z});
+            lo.x = std::min(lo.x,p.x);
+            lo.y = std::min(lo.y,p.y);
+            hi.x = std::max(hi.x,p.x);
+            hi.y = std::max(hi.y,p.y);
+        }
+    }
+    // Leave the right column for the onboard preview and telemetry.
+    r.scale = std::min(680/(hi.x-lo.x),470/(hi.y-lo.y));
+    r.originX = std::lround(732 - r.scale*(lo.x+hi.x));
+    r.originY = std::lround(610 - r.scale*(lo.y+hi.y));
+}
+
+// Cut down a back wall if a floor on its far side is close enough
+// to be hidden behind it in the overview.
+bool hidesFloor(const IndoorLayout& indoor, const Wall& side, const Box& wall) {
+    Vec3 offset = (-wall.half.z/eye.z)*eye;
+    // The camera looks mostly along Y. Preserve the back of a hallway
+    // even when its end casts a small shadow into the room beside it.
+    if (side.axis == 1) offset.x = 0;
+    const Vec3 half = wall.half + Vec3{std::abs(offset.x),std::abs(offset.y),0};
+    for (std::size_t i = 0; i < indoor.spaces.size(); ++i) {
+        if (i == side.space) continue;
+        const auto& space = indoor.spaces[i];
+        const Vec3 d = space.center-wall.center-offset, reach = space.half+half;
+        if (std::abs(d.x) < reach.x && std::abs(d.y) < reach.y) return true;
+    }
+    return false;
+}
+
+void drawRoom(Raster& r, const Scene& scene) {
+    const auto& indoor = scene.indoor;
+    const auto& map = scene.world.obstacles;
+    const RoomTexture texture{scene.scenario->room->seed, indoor.spaces, indoor.firstBox};
     auto paintedBox = [&](std::size_t i, Color base) {
         const Box& b = map[i];
         r.box(b.center,b.half,[&](int axis, Vec3 p) {
             return texture(i,axis,p,b.half,base);
         });
     };
-    // Only the overhead view cuts away the ceiling and the two near walls.
-    for (std::size_t i = 1; i <= 4; ++i) {
-        const Box& wall = map[i];
+    // Cut away ceilings and lintels. Keep the silhouette of each divider
+    // and leave the floor visible through the openings between spaces.
+    for (const auto& side : indoor.walls) {
+        const Box& wall = map[side.obstacle];
         Vec3 h = wall.half, p = wall.center;
-        const bool near = dot({p.x,p.y,0},eye) > 0;
-        if (near) {
-            p.z = h.z = 0.07;
-            r.box(p,h,0x859eb3);
-        } else paintedBox(i,0x859eb3);
+        if (p.z-h.z > 0.01) continue;
+        const bool near = side.sign*eye[side.axis] > 0;
+        const bool cut = near || hidesFloor(indoor,side,wall);
+        if (cut) {
+            p.z = h.z = near ? 0.10 : 0.26;
+            r.box(p,h,0x546f88);
+        } else paintedBox(side.obstacle,0x859eb3);
         r.box(p + Vec3{0,0,h.z}, {h.x+0.01,h.y+0.01,0.018}, 0xcddae4);
-        if (near) continue;
+        if (cut) continue;
         r.box({p.x,p.y,0.10}, {h.x+0.012,h.y+0.012,0.10}, 0x445b70);
         r.box({p.x,p.y,2*h.z-0.20}, {h.x+0.01,h.y+0.01,0.07}, 0x41556d);
     }
-    for (std::size_t i = Room::firstBox; i < map.size(); ++i)
-        paintedBox(i,roomColors(i)[2]);
+    for (std::size_t i = indoor.firstBox; i < map.size(); ++i)
+        paintedBox(i,roomColors(i,indoor.firstBox)[2]);
 }
 
 // Paint and shade the static floor once by projecting samples back to Z=0.
 void ground(Raster& r, const Scene& scene) {
     const auto& map = scene.world.obstacles;
     const bool room = !scene.hasRover();
-    const Box& slab = map.front();
+    const auto& indoor = scene.indoor;
+    const std::size_t floors = room ? indoor.spaces.size() : 1;
     for (int y = 0; y < height*2; ++y) {
         const double v = (y-r.originY)/(2*r.scale*se);
         for (int x = 0; x < pitch; ++x) {
             const double u = (x-r.originX)/(2*r.scale);
             const Vec3 p{ca*u + sa*v, sa*u - ca*v, 0};
-            const double edge = std::max(std::abs(p.x - 0.09) - slab.half.x,
-                                         std::abs(p.y + 0.36) - slab.half.y);
+            double edge = 1;
+            std::size_t floor = floors;
+            for (std::size_t i = 0; i < floors; ++i) {
+                const Box& slab = map[i];
+                const auto d = p-slab.center;
+                edge = std::min(edge,std::max(std::abs(d.x - 0.09) - slab.half.x,
+                                              std::abs(d.y + 0.36) - slab.half.y));
+                if (std::abs(d.x) <= slab.half.x && std::abs(d.y) <= slab.half.y) {
+                    floor = i;
+                    break;
+                }
+            }
             // A little static grain breaks up banding in the dark backdrop.
             unsigned seed = 2654435761u * (x + pitch*y);
             seed ^= seed >> 16;
             Color c = mix(0x24354a, 0x101925, (u*u+v*v)*0.011 + (seed%256-128.0)/2200);
             c = mix(c,0x040810,0.66 - edge*1.4);
             r.samples[y*pitch + x] = {c, -100};
-            if (std::abs(p.x) > slab.half.x || std::abs(p.y) > slab.half.y) continue;
-            c = room ? roomPaint(p.x,p.y) : paint(p.x,p.y);
-            for (std::size_t i = room ? Room::firstBox : 1; i < map.size(); ++i) {
+            if (floor == floors) continue;
+            c = room ? roomPaint(p.x,p.y,indoor.spaces[floor].hall) : paint(p.x,p.y);
+            for (std::size_t i = room ? indoor.firstBox : 1; i < map.size(); ++i) {
                 const Box& box = map[i];
                 const Vec3 q = p - box.center;
                 const double d = std::max(std::abs(q.x) - box.half.x, std::abs(q.y) - box.half.y);
@@ -72,9 +127,12 @@ void ground(Raster& r, const Scene& scene) {
             r.samples[y*pitch + x] = {c, float(v*ce)};
         }
     }
-    r.box(slab.center - Vec3{0,0,0.001}, slab.half, 0x4e6174);
-    r.box({0,0,-0.075}, {slab.half.x+0.002,slab.half.y+0.002,0.014}, 0x253343);
-    if (room) return drawRoom(r,map,*scene.scenario->room);
+    for (std::size_t i = 0; i < floors; ++i) {
+        const Box& slab = map[i];
+        r.box(slab.center - Vec3{0,0,0.001}, slab.half, 0x4e6174);
+        r.box({slab.center.x,slab.center.y,-0.075}, {slab.half.x+0.002,slab.half.y+0.002,0.014}, 0x253343);
+    }
+    if (room) return drawRoom(r,scene);
     for (std::size_t i = 1; i < map.size(); ++i) {
         const Box& b = map[i];
         const Vec3 top = b.center + Vec3{0,0,b.half.z};
@@ -152,6 +210,21 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
     }
 }
 
+// On large floor plans the quad can be just a few pixels across.
+void highlightDrone(Color* image, const Raster& r, Vec3 position) {
+    const Vec3 p = r.project(position);
+    const int x = std::lround(p.x/2), y = std::lround(p.y/2);
+    const int radius = std::max(11,int(0.54*r.scale)+2);
+    if (x <= radius || x >= width-radius-1 || y <= radius || y >= height-radius-1) return;
+    for (int sx : {-1,1}) for (int sy : {-1,1}) {
+        for (int j = -1; j <= 6; ++j) for (int i = -1; i <= 6; ++i) {
+            if (i > 1 && j > 1) continue;
+            const bool line = (i == 0 && j >= 0 && j < 6) || (j == 0 && i >= 0 && i < 6);
+            image[(y+sy*(radius-j))*width + x+sx*(radius-i)] = line ? 0x36edd9 : 0x142637;
+        }
+    }
+}
+
 // Reconstruct the receiving surface from depth so the shadow climbs blocks.
 void shadow(Raster& r, Vec3 p, bool aerial) {
     const Vec3 screen = r.project(p);
@@ -182,11 +255,7 @@ void shadow(Raster& r, Vec3 p, bool aerial) {
 } // namespace
 
 Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*height) {
-    if (!scene.hasRover()) {
-        raster.originX = 728;
-        raster.originY = 756;
-        raster.scale = 57;
-    }
+    if (!scene.hasRover()) fitIndoor(raster,scene.indoor);
     ground(raster,scene);
     raster.resolve(background.data(), 0, 0, width, height);
 }
@@ -249,6 +318,7 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy, const Net
         std::copy_n(src,n,row);
         src += n;
     });
+    if (!scene.hasRover()) highlightDrone(pixels.data(),raster,scene.drone().position);
     telemetry(pixels.data(),scene,network);
     return pixels.data();
 }

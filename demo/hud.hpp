@@ -1,7 +1,7 @@
 #pragma once
 
 #include "raster.hpp"
-#include "scene.hpp"
+#include "paint.hpp"
 #include <cstdio>
 
 namespace demo {
@@ -51,10 +51,10 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     constexpr int descent = Scene::duration*Scene::hz - orbitEnd;
     const int remaining = scene.endTick() - scene.ticks;
     if (remaining < descent) return {"LANDING",1 - double(remaining)/descent};
-    if (scene.returning()) return {"RETURN",1 - double(remaining-descent)/returnTicks};
+    if (scene.returning()) return {"RETURN",1 - double(remaining-descent)/scene.returnDuration()};
     const int pass = scene.passes()-1;
     SurveyPhase phase{"BASELINE",double(scene.ticks - orbitStart - pass*passTicks)/passTicks};
-    if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d/%d",pass,maxPasses-1);
+    if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d",pass);
     return phase;
 }
 
@@ -95,7 +95,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
             text(image,604,25,phase.label,muted);
             progress = phase.progress;
         } else {
-            std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
+            std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-scene.indoor.firstBox);
             text(image,624,25,number,muted);
         }
     }
@@ -107,6 +107,18 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         const auto& room = *preset->room;
         const auto& view = scene.quad.sensors.latest(camera).value;
         constexpr int x = 738, y = 202, w = 256, h = 192;
+        const auto halls = scene.indoor.hallCount(), rooms = scene.indoor.spaces.size()-halls;
+        text(image,x,84,"FLOOR PLAN",aqua);
+        const int n = std::snprintf(number,sizeof number,"%zu/%zu VISITED",
+                                    scene.spacesVisited(),scene.indoor.spaces.size());
+        text(image,x+w-6*n,88,number,muted,1);
+        rect(x,117,14,14,roomPaint(0.5,0.5,false));
+        std::snprintf(number,sizeof number,"%zu ROOM%s",rooms,rooms == 1 ? "" : "S");
+        text(image,x+24,117,number,light);
+        rect(x+136,117,14,14,roomPaint(0.5,0.5,true));
+        std::snprintf(number,sizeof number,"%zu HALL%s",halls,halls == 1 ? "" : "S");
+        text(image,x+160,117,number,light);
+        rect(x,151,w,1,rule);
         text(image,x,y-29,"ONBOARD CAMERA",aqua);
         std::snprintf(number,sizeof number,"%d HZ",tickRate/framePeriod);
         text(image,x+196,y-29,number,muted);

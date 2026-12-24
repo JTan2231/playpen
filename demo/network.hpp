@@ -13,6 +13,7 @@ namespace demo {
 struct QuadPacket {
     std::optional<robots::Sample<robots::ImuReading>> motion;
     std::optional<robots::Sample<robots::RgbFrame>> image;
+    std::optional<robots::Sample<robots::LidarScan>> ranges{};
 };
 
 class ScanNode {
@@ -31,7 +32,7 @@ private:
     bool guided;
     SurveySearch search;
     Viewpoint target;
-    int currentScore = 0;
+    int currentScore = 0, plannedTick = -1;
 };
 
 // Each direction has independent bandwidth. The host node only runs on

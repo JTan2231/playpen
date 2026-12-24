@@ -31,7 +31,10 @@ void Estimate::update(const Sample<ImuReading>& sample) {
     const double dt = double(sample.tick - tick) / tickRate;
     tick = sample.tick;
     const auto& measurement = sample.value;
-    orientation.advance(orientation.rotate(measurement.angularRate), dt);
+    // The IMU reports the angle traversed over this interval in body
+    // axes. Integrate that full rotation to avoid drift on long routes.
+    const auto rate = measurement.angularRate;
+    orientation = orientation * Quat::axisAngle(normalized(rate),length(rate)*dt);
     velocity += (orientation.rotate(measurement.specificForce) + gravity) * dt;
     position += velocity * dt;
 }
@@ -146,40 +149,68 @@ static Target courseFlight(double t) {
     return transit(t, path[i-1], path[i]);
 }
 
+// Skip back to the earliest reachable stop. The preceding leg has already
+// been checked and flown, so it remains a fallback even without the host.
+void Pilot::planReturn() {
+    returnStart = state.tick;
+    from.yaw = std::remainder(from.yaw,2*pi);
+    home.push_back({returnStart,from});
+    for (std::size_t i = trail.size(); i > 0;) {
+        const Vec3 p = home.back().view.position;
+        std::size_t next = 0;
+        while (next+1 < i && !navigation.clear(p,trail[next])) ++next;
+
+        // Outside the central lane, keep the survey speed and acceleration
+        // limits even on long shortcuts. Finish on a camera exposure tick.
+        const double distance = length(trail[next]-p);
+        const int frames = int(std::ceil(distance*legTicks/(maxStep*framePeriod)));
+        int span = std::max(legTicks,frames*framePeriod);
+        if (!next) span = inSurvey(p) ? returnTicks : std::max(returnTicks,span);
+        home.push_back({home.back().tick+span,{trail[next],next ? from.yaw : 0}});
+        i = next;
+    }
+}
+
 // A new leg starts at rest. Commit to one destination until the next
 // boundary, so late packets cannot redirect a turn or interrupt landing.
 void Pilot::nextLeg(const std::optional<ScanHint>& hint) {
     const bool fresh = hint && hint->tick <= state.tick && state.tick-hint->tick < hintLifetime;
     const bool end = state.tick == descentTick();
     from = to;
-    if (fresh && (end ? hint->action == ScanAction::extend && passes < maxPasses
+    if (fresh && (end ? hint->action == ScanAction::extend
                       : hint->action == ScanAction::survey)) {
-        if (end) ++passes;
-        to = hint->target;
-        for (int i = 0; i < 3; ++i)
-            to.position[i] = std::clamp(to.position[i],surveyMin[i],surveyMax[i]);
-        const Vec3 step = to.position-from.position;
-        if (length(step) > maxStep) to.position = from.position + maxStep*normalized(step);
-        const double turn = std::remainder(to.yaw-from.yaw,2*pi);
-        to.yaw = from.yaw + std::clamp(turn,-maxTurn,maxTurn);
-        return;
+        Vec3 goal = hint->target.position;
+        if (rangeTick < 0) {
+            for (int i = 0; i < 3; ++i) goal[i] = std::clamp(goal[i],surveyMin[i],surveyMax[i]);
+        }
+        const Vec3 step = goal-from.position;
+        const double distance = length(step);
+        if (distance > maxStep) goal = from.position + (maxStep/distance)*step;
+        const double turn = std::remainder(hint->target.yaw-from.yaw,2*pi);
+        if (std::isfinite(turn) && std::isfinite(distance) && navigation.clear(from.position,goal)) {
+            if (end) ++passes;
+            trail.push_back(from.position);
+            to = {goal,from.yaw + std::clamp(turn,-maxTurn,maxTurn)};
+            return;
+        }
+        unsafeHint = true;
     }
 
     // Missing guidance also ends the search. The baseline already ends
     // over the pad. From anywhere else, return at altitude before descent.
     landingCommand = fresh && hint->action == ScanAction::land;
-    if (passes > 1) {
-        returnStart = state.tick;
-        from.yaw = std::remainder(from.yaw,2*pi);
-        to = {};
-    }
+    if (!trail.empty()) planReturn();
 }
 
 Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& image,
-                  const std::optional<ScanHint>& hint) {
+                  const std::optional<ScanHint>& hint, const Sample<LidarScan>* ranges) {
     const int previousTick = state.tick;
     state.update(reading);
     align(state, image, lens, padMark, room ? Vec3{} : pad, markRadius, 0);
+    if (ranges && ranges->tick == state.tick && rangeTick < ranges->tick) {
+        navigation.observe(state.position,state.orientation,ranges->value);
+        rangeTick = ranges->tick;
+    }
     if (room && previousTick < state.tick && returnStart < 0 &&
         state.tick >= orbitEnd && state.tick <= descentTick() &&
         (state.tick-orbitEnd)%legTicks == 0)
@@ -187,8 +218,17 @@ Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& ima
 
     Target aim;
     if (room && state.tick >= orbitEnd && state.tick < descentTick()) {
-        const int span = returnStart >= 0 ? returnTicks : legTicks;
-        const int elapsed = returnStart >= 0 ? state.tick-returnStart : (state.tick-orbitEnd)%legTicks;
+        int span = legTicks, elapsed = (state.tick-orbitEnd)%legTicks;
+        if (returnStart >= 0) {
+            const auto next = std::find_if(home.begin(),home.end(),[&](const Stop& s) {
+                return s.tick > state.tick;
+            });
+            const auto& previous = *(next-1);
+            from = previous.view;
+            to = next->view;
+            span = next->tick - previous.tick;
+            elapsed = state.tick - previous.tick;
+        }
         aim = transit(double(elapsed)/tickRate, {0,from.position,from.yaw},
                       {double(span)/tickRate,to.position,to.yaw});
     } else {

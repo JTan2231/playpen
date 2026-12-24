@@ -24,23 +24,26 @@ inline std::uint32_t padPaint(double x, double y, sim::Vec3 center, std::uint32_
     return c;
 }
 
-inline std::uint32_t roomPaint(double x, double y) {
+inline std::uint32_t roomPaint(double x, double y, bool hall = false) {
     const bool seam = std::abs(x-std::round(x)) < 0.009 || std::abs(y-std::round(y)) < 0.009;
+    if (hall) return seam ? 0x638c92 : 0x92bdbd;
     return padPaint(x,y,roomPad,seam ? 0x92a5b3 : 0xc5d1d8);
 }
 
-inline std::array<std::uint32_t,3> roomColors(std::size_t i) {
-    if (i < Room::firstBox) return {0x5c7388,0x8197ab,0xb1c4d3};
+inline std::array<std::uint32_t,3> roomColors(std::size_t i, std::size_t firstBox) {
+    if (i < firstBox) return {0x5c7388,0x8197ab,0xb1c4d3};
     constexpr std::array<std::uint32_t,3> cartons[] = {
         {0x986343,0xc38654,0xefb477}, {0x4b7092,0x6795bc,0x9bc6e9},
         {0xaf8153,0xd3a571,0xf2cf96}, {0xa5573e,0xd47450,0xff986d},
         {0x577a76,0x74a59d,0x9cd2c4}
     };
-    return cartons[(i-Room::firstBox) % std::size(cartons)];
+    return cartons[(i-firstBox) % std::size(cartons)];
 }
 
 struct RoomTexture {
     std::uint32_t seed;
+    std::vector<Space> spaces;
+    std::size_t firstBox;
 
     // Only obstacle and panel IDs affect the design, never pixels or frame time.
     static std::uint32_t variant(std::uint32_t n) {
@@ -50,9 +53,13 @@ struct RoomTexture {
     }
 
     Color operator()(std::size_t index, int axis, sim::Vec3 p, sim::Vec3 h, Color base) const {
+        if (index < spaces.size() && axis == 2 && p.z > 0) {
+            const auto& floor = spaces[index];
+            return roomPaint(p.x+floor.center.x,p.y+floor.center.y,floor.hall);
+        }
         const auto style = variant(seed + 0x9e3779b9u * std::uint32_t(index));
-        if (index >= Room::firstBox) return carton(style,axis,p,h,base);
-        if (index == 0 || index > 4 || axis == 2) return base;
+        if (index >= firstBox) return carton(style,axis,p,h,base);
+        if (index < 2*spaces.size() || axis == 2) return base;
         return wall(style,p[1-axis],p.z+h.z,h[1-axis],base);
     }
 
@@ -97,6 +104,15 @@ struct RoomTexture {
         return base;
     }
 };
+
+inline robots::Camera roomCamera(robots::CameraMount mount, std::uint32_t seed, const IndoorLayout& indoor) {
+    // Keep a copy of the floor placements so copied scenes own their camera data.
+    return {mount,nullptr,nullptr,nullptr,
+            [texture = RoomTexture{seed,indoor.spaces,indoor.firstBox}]
+            (std::size_t i, int axis, sim::Vec3 p, sim::Vec3 h, Color) {
+                return texture(i,axis,p,h,roomColors(i,texture.firstBox)[axis]);
+            }};
+}
 
 inline std::uint32_t paint(double x, double y) {
     const double ax = std::abs(x), ay = std::abs(y);

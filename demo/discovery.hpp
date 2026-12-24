@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../robots/camera.hpp"
-#include "survey.hpp"
+#include "navigation.hpp"
 #include <array>
 #include <set>
 #include <vector>
@@ -15,7 +15,8 @@ public:
     void beginView(sim::Vec3 origin, sim::Quat view);
     void observe(sim::Vec3 point, int axis, int sign);
     int score(sim::Vec3 origin, sim::Quat view) const;
-    Viewpoint nextView(Viewpoint start, const robots::CameraMount& lens) const;
+    Viewpoint nextView(Viewpoint start, const robots::CameraMount& lens,
+                       const Navigation& navigation = {}) const;
     int learned() const { return newSamples; }
     std::size_t total() const { return seen.size(); }
 

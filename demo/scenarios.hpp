@@ -23,7 +23,7 @@ struct WifiSettings {
 };
 
 struct NetworkStats {
-    int camera = 0, imu = 0, dropped = 0, feedback = 0;
+    int camera = 0, imu = 0, dropped = 0, feedback = 0, ranges = 0;
     int discovery = 0; // Host telemetry only, never part of the reply.
     double lastGain = -1; // Relative to the first orbit, when available.
 };
@@ -36,7 +36,9 @@ struct Room {
     WifiSettings wifi{};
     bool guided = false;
     double minGain = defaultMinGain;
-    static constexpr std::size_t firstBox = 6; // Floor, four walls, ceiling, then clutter.
+    unsigned spaces = 0; // Zero draws a random total, including the two rooms and connecting hall.
+    static constexpr unsigned minSpaces = 3, maxSpaces = 12;
+    static constexpr double maxSpaceSide = 8; // Metres along either floor axis.
 };
 
 // Both robots use FL, FR, RL, RR motor order. Sensor faults leave the

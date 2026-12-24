@@ -8,35 +8,6 @@ namespace demo {
 using namespace sim;
 using namespace robots;
 
-static std::vector<Box> makeRoom(const Room& room) {
-    constexpr double x = 5.2, y = 3.0, z = 3.5, wall = 0.06;
-    std::vector<Box> map = {
-        {{0,0,-0.12}, {x+2*wall,y+2*wall,0.12}, 1.0},
-        {{-x-wall,0,z/2}, {wall,y,z/2}}, {{x+wall,0,z/2}, {wall,y,z/2}},
-        {{0,-y-wall,z/2}, {x+2*wall,wall,z/2}}, {{0,y+wall,z/2}, {x+2*wall,wall,z/2}},
-        {{0,0,z+wall}, {x+2*wall,y+2*wall,wall}}
-    };
-    std::mt19937 rng(room.seed);
-    auto random = [&](double lo, double hi) { return lo + (hi-lo)*rng()/(rng.max()+1.0); };
-    const std::size_t count = 20 + rng()%9;
-    // Limit placement attempts and leave the full footprint of the launch
-    // column clear. Even the tallest box ends 60 cm below the orbit.
-    for (int attempt = 0; attempt < 500 && map.size() < Room::firstBox + count; ++attempt) {
-        const Vec3 h{random(0.20,0.68), random(0.18,0.55), random(0.13,0.70)};
-        const double dx = x-h.x-0.12, dy = y-h.y-0.12;
-        const Vec3 p{random(-dx,dx), random(-dy,dy), h.z};
-        auto overlaps = [&](Vec3 center, Vec3 half) {
-            return std::abs(p.x-center.x) < h.x+half.x && std::abs(p.y-center.y) < h.y+half.y;
-        };
-        if (overlaps(roomPad,{1,1,0})) continue;
-        if (std::any_of(map.begin()+Room::firstBox, map.end(), [&](const Box& box) {
-            return overlaps(box.center, box.half + Vec3{0.12,0.12,0});
-        })) continue;
-        map.push_back({p,h});
-    }
-    return map;
-}
-
 static SensorFault sensorFault(const Scenario* preset, const SensorInput& input) {
     if (!preset || preset->sensor == SensorFault::none) return SensorFault::none;
     const int start = input.body == 0 && !preset->room ? preset->roverStart : preset->quadStart;
@@ -82,11 +53,13 @@ static void addSensors(Streams& sensors, Camera view, const Scenario* preset, un
 Scene::Scene(const Scenario* preset) : scenario(preset) {
     if (!hasRover()) {
         const auto& room = *preset->room;
-        world.obstacles = makeRoom(room);
+        indoor = makeIndoor(room,world.obstacles);
+        visited.set(0);
         world.bodies.push_back(Quadcopter::chassis(roomStart));
         const CameraMount lens = roomLens(room.cameraAngle);
         pilot = Pilot(true, lens);
-        addSensors(quad.sensors, {lens, roomPaint, nullptr, roomColors, RoomTexture{room.seed}}, preset, 5678);
+        addSensors(quad.sensors,roomCamera(lens,room.seed,indoor),preset,5678);
+        if (room.guided) quad.sensors.add(lidar,framePeriod,Lidar{});
         sampleSensors();
         return;
     }
@@ -125,14 +98,21 @@ void Scene::step(const std::optional<ScanHint>& hint) {
         if (scenario) scenario->apply(drive.torque, ticks, scenario->roverStart, Rover::maxTorque);
         rover.drive(world.bodies.front(), world.obstacles, drive.torque, drive.steering, dt);
     }
-    auto rotors = pilot.fly(quad.sensors.latest(imu), quad.sensors.latest(camera), hint);
+    const auto* ranges = !hasRover() && scenario->room->guided ? &quad.sensors.latest(lidar) : nullptr;
+    auto rotors = pilot.fly(quad.sensors.latest(imu),quad.sensors.latest(camera),hint,ranges);
     if (scenario) scenario->apply(rotors, ticks, scenario->quadStart, Quadcopter::maxSpeed);
     quad.fly(world.bodies[quadIndex()], rotors, dt);
     world.step(dt);
     ++ticks;
     sampleSensors();
-    // Observer telemetry is independent of the driver's estimate.
+    // Observer telemetry is never passed to the pilot or the scan host.
     if (hasRover()) distance = courseProgress(distance, car().localToWorld({-Rover::axle,0,0}));
+    else for (std::size_t i = 0; i < indoor.spaces.size(); ++i) {
+        const auto& s = indoor.spaces[i];
+        const auto d = drone().position-s.center;
+        if (std::abs(d.x) < s.half.x-wallThickness && std::abs(d.y) < s.half.y-wallThickness)
+            visited.set(i);
+    }
 }
 
 } // namespace demo

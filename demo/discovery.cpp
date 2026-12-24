@@ -59,36 +59,51 @@ double Discovery::utility(Vec3 origin, Quat view) const {
     return gain + (gain+1)*distance/(1+distance);
 }
 
-Viewpoint Discovery::nextView(Viewpoint start, const robots::CameraMount& lens) const {
+Viewpoint Discovery::nextView(Viewpoint start, const robots::CameraMount& lens,
+                               const Navigation& navigation) const {
     Viewpoint best = start;
     double highest = -1;
     // For shallow mounts keep some distance from the ceiling for stereo.
     using robots::RgbFrame;
     const auto ray = robots::Camera::ray(RgbFrame::width/2,RgbFrame::height/6);
     const double climb = lens.rotation.rotate(ray).z > 0 ? 0.6 : 1.0;
-    // Translate far enough for stereo even if the current view still
-    // scores well. Sample the reachable neighborhood in every direction.
-    for (int i = 0; i < 16; ++i) {
-        const double angle = i*pi/8;
-        for (double step : {2.4,1.6}) {
-            Vec3 p = start.position + step*Vec3{std::cos(angle),std::sin(angle),0};
-            if (p.x < surveyMin.x || p.x > surveyMax.x ||
-                p.y < surveyMin.y || p.y > surveyMax.y) continue;
+
+    auto consider = [&](Vec3 p, const Navigation::Route* route) {
+        for (double height : {roomHeight,roomHeight+climb/2,roomHeight+climb}) {
+            p.z = height;
+            if (length(p-start.position) > maxStep || !navigation.clear(start.position,p)) continue;
+            // Descend before leaving the region with known headroom.
+            if (route && height > roomHeight && start.position.z > roomHeight) continue;
             for (double turn : {0.0,-maxTurn/2,maxTurn/2,-maxTurn,maxTurn}) {
                 const double yaw = start.yaw+turn;
                 const Quat body = Quat::axisAngle({0,0,1},yaw);
-                const Quat view = body*lens.rotation;
-                const Vec3 offset = body.rotate(lens.offset);
-                for (double height : {roomHeight,roomHeight+climb/2,roomHeight+climb}) {
-                    p.z = height;
-                    const double value = utility(p+offset,view);
-                    if (value > highest) {
-                        best = {p,yaw};
-                        highest = value;
-                    }
+                double value = utility(p+body.rotate(lens.offset),body*lens.rotation);
+                if (route) {
+                    // Favor a view along the next leg. Bound the influence
+                    // of a large patch of previously productive surfaces so
+                    // that it cannot monopolize a search across many rooms.
+                    const auto along = normalized(route->step-start.position);
+                    const double facing = dot(along,body.rotate({1,0,0}));
+                    value = route->weight*(2 + facing + 0.35*std::log1p(value));
+                }
+                if (value > highest) {
+                    best = {p,yaw};
+                    highest = value;
                 }
             }
         }
+    };
+
+    // Compare paths to observed edges of open space first, even when
+    // reaching the next opening requires flying back around a corner.
+    for (const auto& route : navigation.routes(start.position)) consider(route.step,&route);
+    if (highest >= 0) return best;
+
+    // Once no reachable frontier remains, revisit productive surfaces.
+    for (int i = 0; i < 16; ++i) {
+        const double angle = i*pi/8;
+        for (double step : {2.4,1.6})
+            consider(start.position + step*Vec3{std::cos(angle),std::sin(angle),0},nullptr);
     }
     return best;
 }

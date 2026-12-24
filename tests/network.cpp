@@ -16,6 +16,7 @@ static robots::Streams onboard() {
 static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
     RoomNetwork network(wifi,45,true);
     auto sensors = onboard();
+    sensors.add(lidar,framePeriod,[](const robots::SensorInput&) { return robots::LidarScan{}; });
     sim::World empty;
     for (int tick = 0; tick <= 2*framePeriod; ++tick) {
         // Miss one exposure and its IMU sample. Both old readings are
@@ -29,6 +30,7 @@ static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
     network.finish();
     assert(network.stats().camera == (getsCamera ? 2 : 0));
     assert(network.stats().imu == (getsImu ? 2*framePeriod : 0));
+    assert(network.stats().ranges == (getsCamera && getsImu ? 2 : 0));
     assert(network.stats().dropped == 0);
     assert(network.host().frames() == (getsCamera && getsImu ? 2 : 0));
     assert(network.host().discovery().total() == 0 && network.host().score() == 0);
@@ -82,6 +84,7 @@ static void slowLink() {
     wifi.mbps = 60;
     RoomNetwork network(wifi,45,true);
     auto sensors = onboard();
+    sensors.add(lidar,framePeriod,[](const robots::SensorInput&) { return robots::LidarScan{}; });
     sim::World empty;
     for (int tick = 0; tick <= 4*framePeriod; ++tick) {
         sensors.sample({empty,0,tick,1.0/tickRate});
@@ -99,6 +102,7 @@ static void slowLink() {
     for (int i = 0; i < 2; ++i) {
         network.finish(); // Draining a second time cannot replay the tail.
         assert(network.stats().camera == 3 && network.stats().dropped == 2);
+        assert(network.stats().ranges == 3);
         assert(network.stats().imu == 4*framePeriod+1);
         assert(network.host().frames() == 3);
         assert(network.stats().feedback == 3);
@@ -152,10 +156,21 @@ static void searchDecisions() {
     assert(missing.command(decisionTick+passTicks) == ScanAction::land);
     assert(missing.reason() == SurveySearch::Stop::insufficient && missing.relativeGain() < 0);
 
-    SurveySearch capped;
-    for (int i = 0; i < maxPasses; ++i)
-        assert(pass(capped,i,24,100) == (i+1 < maxPasses ? ScanAction::extend : ScanAction::land));
-    assert(capped.reason() == SurveySearch::Stop::limit);
+    // A small but steady gain stays productive for as long as it exceeds
+    // the cutoff. The reference is still the original baseline.
+    SurveySearch steady;
+    assert(pass(steady,0,24,100) == ScanAction::extend);
+    for (int i = 1; i <= 64; ++i)
+        assert(pass(steady,i,24,6) == ScanAction::extend);
+    assert(steady.reason() == SurveySearch::Stop::none && steady.history().size() == 65);
+    assert(pass(steady,65,24,5) == ScanAction::land);
+    assert(steady.reason() == SurveySearch::Stop::diminishing && steady.relativeGain() == 0.05);
+
+    SurveySearch zero(0);
+    assert(pass(zero,0,24,100) == ScanAction::extend);
+    assert(pass(zero,1,24,1) == ScanAction::extend);
+    assert(pass(zero,2,24,0) == ScanAction::land);
+    assert(zero.reason() == SurveySearch::Stop::diminishing);
 }
 
 static robots::Motors fly(Pilot& pilot, int tick, std::optional<ScanHint> hint = {}) {
@@ -239,13 +254,20 @@ static void pilotLimits() {
     }
     assert(length(pilot.to.position-surveyMax) == 0);
 
-    Pilot capped(true);
-    for (int i = 0; i < maxPasses; ++i) {
-        const int tick = orbitEnd + i*passTicks;
-        fly(capped,tick,ScanHint{tick-1,left,ScanAction::extend});
-        assert(capped.passes == std::min(i+2,maxPasses));
+    // The pilot accepts fresh extensions until the host orders a return.
+    Pilot ongoing(true);
+    constexpr int finish = orbitEnd + 64*passTicks;
+    for (int tick = orbitEnd; tick < finish; tick += legTicks) {
+        const int elapsed = tick-orbitEnd;
+        const auto action = elapsed%passTicks ? ScanAction::survey : ScanAction::extend;
+        const auto target = (elapsed/legTicks)%2 ? right : left;
+        fly(ongoing,tick,ScanHint{tick-1,target,action});
+        assert(ongoing.passes == 2 + elapsed/passTicks && ongoing.returnStart < 0);
+        assert(length(ongoing.to.position-target.position) == 0);
     }
-    assert(!capped.landingCommand && capped.returnStart == orbitEnd+(maxPasses-1)*passTicks);
+    fly(ongoing,finish,ScanHint{finish-1,{},ScanAction::land});
+    assert(ongoing.landingCommand && ongoing.returnStart == finish);
+    assert(ongoing.descentTick() == finish + returnTicks);
 }
 
 int main() {

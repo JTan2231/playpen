@@ -1,5 +1,4 @@
 #include "ground_truth.hpp"
-#include "../demo/scenarios.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -40,10 +39,9 @@ SurfaceCoverage Completeness::total() const {
             floor.area + walls.area + ceiling.area + cartons.area};
 }
 
-Completeness measureCompleteness(const std::vector<Box>& obstacles,
-                                 const std::vector<Gaussian>& splats) {
-    Completeness result;
-    if (obstacles.size() < Room::firstBox) return result;
+Completeness measureCompleteness(const IndoorLayout& indoor, const std::vector<Box>& obstacles,
+                                 const std::vector<Gaussian>& splats, std::size_t spaceCount) {
+    Completeness result, outside;
     std::vector<bool> matched(splats.size());
 
     auto face = [&](SurfaceCoverage& score, Vec3 lo, Vec3 hi, int axis, int sign,
@@ -96,24 +94,47 @@ Completeness measureCompleteness(const std::vector<Box>& obstacles,
         }
     };
 
-    // Room walls overlap at the corners. Clip every face to the interior.
-    auto lower = [&](int i) { return obstacles[i].center-obstacles[i].half; };
-    auto upper = [&](int i) { return obstacles[i].center+obstacles[i].half; };
-    const Vec3 lo{upper(1).x,upper(3).y,upper(0).z}, hi{lower(2).x,lower(4).y,lower(5).z};
-    const std::vector<Box> cartons(obstacles.begin()+Room::firstBox,obstacles.end());
-    face(result.floor,lo,hi,2,1,lo.z,cartons);
-    face(result.ceiling,lo,hi,2,-1,hi.z);
-    for (int axis : {0,1}) {
-        face(result.walls,lo,hi,axis,1,lo[axis]);
-        face(result.walls,lo,hi,axis,-1,hi[axis]);
-    }
-    for (const auto& box : cartons) {
-        const Vec3 a = box.center-box.half, b = box.center+box.half;
-        for (int axis : {0,1}) {
-            face(result.cartons,a,b,axis,-1,a[axis]);
-            face(result.cartons,a,b,axis,1,b[axis]);
+    for (std::size_t i = 0; i < indoor.spaces.size(); ++i) {
+        auto& score = i < spaceCount ? result : outside;
+        const auto& space = indoor.spaces[i];
+        const Vec3 half = space.half - Vec3{wallThickness,wallThickness,0};
+        const Vec3 lo = space.center-half, hi = space.center+half;
+        std::vector<Box> cartons;
+        for (std::size_t j = indoor.firstBox; j < obstacles.size(); ++j) {
+            const auto& box = obstacles[j];
+            const auto d = box.center-space.center;
+            if (std::abs(d.x) >= half.x || std::abs(d.y) >= half.y) continue;
+            cartons.push_back(box);
+            const Vec3 a = box.center-box.half, b = box.center+box.half;
+            for (int axis : {0,1}) {
+                face(score.cartons,a,b,axis,-1,a[axis]);
+                face(score.cartons,a,b,axis,1,b[axis]);
+            }
+            face(score.cartons,a,b,2,1,b.z);
         }
-        face(result.cartons,a,b,2,1,b.z);
+        face(score.floor,lo,hi,2,1,lo.z,cartons);
+        face(score.ceiling,lo,hi,2,-1,hi.z);
+
+        for (const auto& wall : indoor.walls) {
+            if (wall.space != i) continue;
+            const auto& box = obstacles[wall.obstacle];
+            Vec3 a = box.center-box.half, b = box.center+box.half;
+            // Clip overlapping corners to the inward-facing side.
+            const int across = 1-wall.axis;
+            a[across] = std::max(a[across],lo[across]);
+            b[across] = std::min(b[across],hi[across]);
+            face(score.walls,a,b,wall.axis,-wall.sign,wall.sign > 0 ? a[wall.axis] : b[wall.axis]);
+
+            // Each lintel spans one half of a doorway. Count the floor,
+            // underside and jambs exposed beneath it up to the shared seam.
+            if (a.z <= 1e-8) continue;
+            b.z = a.z;
+            a.z = lo.z;
+            face(score.floor,a,b,2,1,a.z);
+            face(score.ceiling,a,b,2,-1,b.z);
+            face(score.walls,a,b,across,1,a[across]);
+            face(score.walls,a,b,across,-1,b[across]);
+        }
     }
     if (!matched.empty())
         result.precision = double(std::count(matched.begin(),matched.end(),true))/matched.size();

@@ -60,6 +60,11 @@ public:
     }
 
     template<class T>
+    bool has(const Stream<T>& stream) const {
+        return entries.count(stream.name) != 0;
+    }
+
+    template<class T>
     const History<T>& history(const Stream<T>& stream) const {
         return std::any_cast<const History<T>&>(entries.at(stream.name).buffer);
     }

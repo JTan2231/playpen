@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <random>
 #include <set>
@@ -137,21 +138,24 @@ int roomReport(const Scenario* preset, bool capture = false) {
     const auto& stats = run.network->stats();
     const auto model = host.splats();
     const auto& discovery = host.discovery();
-    std::printf("Room %s: seed %u, %zu boxes, camera %g deg down\n"
+    const auto halls = s.indoor.hallCount();
+    std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n"
                 "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
                 "Wi-Fi: quad network %u, host network %u, %s, %d Mbps, camera %s, IMU %s\n"
                 "Host received: %d RGB frames, %d IMU samples, %d RGB frames dropped on upload\n"
                 "Guidance: %s, %d hints received by quad\n"
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Room scan: %d RGB frames, %zu Gaussians\n",
-                room.guided ? "survey" : "circuit",room.seed,s.world.obstacles.size()-Room::firstBox,
-                room.cameraAngle,travel,peak,
+                room.guided ? "survey" : "circuit",room.seed,s.indoor.spaces.size()-halls,halls,
+                halls == 1 ? "" : "s",s.world.obstacles.size()-s.indoor.firstBox,room.cameraAngle,travel,peak,
                 sim::length(s.drone().position - roomStart),wifi.quadNetwork,wifi.hostNetwork,
                 wifi.connected() ? "connected" : "offline",wifi.mbps,
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
                 stats.camera,stats.imu,stats.dropped,room.guided ? "on" : "off",stats.feedback,
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
     if (room.guided) {
+        std::printf("Flight visited %zu of %zu spaces, host received %d lidar scans\n",
+                    s.spacesVisited(),s.indoor.spaces.size(),stats.ranges);
         const auto& search = host.progress();
         const auto& passes = search.history();
         for (std::size_t i = 0; i < passes.size(); ++i) {
@@ -166,15 +170,15 @@ int roomReport(const Scenario* preset, bool capture = false) {
             else
                 std::printf(", %.2f%% of baseline rate\n",100*pass.rate()/passes.front().rate());
         }
-        const char* reason = !s.landingCommand() ? "no fresh host command"
+        const char* reason = s.unsafeHint() ? "pilot could not verify a clear path"
+                           : !s.landingCommand() ? "no fresh host command"
                            : search.reason() == SurveySearch::Stop::diminishing ? "diminishing returns"
-                           : search.reason() == SurveySearch::Stop::limit ? "search pass limit"
                            : "insufficient evidence";
         const int count = s.passes()-1;
         std::printf("Search ended after %d adaptive pass%s (%s, cutoff %g%%)\n",
                     count,count == 1 ? "" : "es",reason,100*room.minGain);
         std::printf("Total flight %.1f s",s.time());
-        if (s.returning()) std::printf(", including %.1f s to return to the pad",returnTicks*Scene::dt);
+        if (s.returning()) std::printf(", including %.1f s to return to the pad",s.returnDuration()*Scene::dt);
         std::putchar('\n');
     }
     return 0;
@@ -339,7 +343,7 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         const std::string_view name = argv[1];
         const char* value = argc > 2 ? argv[2] : "";
         if (name == "--seed" || name == "--quad-network" || name == "--host-network" ||
-            name == "--wifi-mbps") {
+            name == "--wifi-mbps" || name == "--spaces") {
             std::uint32_t number;
             const auto* end = value + std::strlen(value);
             const auto parsed = std::from_chars(value,end,number);
@@ -348,7 +352,13 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 return false;
             }
             if (name == "--seed") room.seed = number;
-            else if (name == "--quad-network") wifi.quadNetwork = number;
+            else if (name == "--spaces") {
+                if (number < Room::minSpaces || number > Room::maxSpaces) {
+                    std::fprintf(stderr,"Expected --spaces from %u to %u.\n",Room::minSpaces,Room::maxSpaces);
+                    return false;
+                }
+                room.spaces = number;
+            } else if (name == "--quad-network") wifi.quadNetwork = number;
             else if (name == "--host-network") wifi.hostNetwork = number;
             else if (number >= 1 && number <= 10000) wifi.mbps = number;
             else {
@@ -392,8 +402,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         argv += consumed;
         argc -= consumed;
     }
-    // Choose once per invocation. A loop or snapshot with the same
-    // seed sees the same room, regardless of any angle override.
+    // Choose once per invocation. The same seed and space count reproduce
+    // the layout regardless of any camera angle override.
     if (!seen.count("--seed")) room.seed = std::random_device{}();
     if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.seed)() % 901) / 10.0;
     return true;
@@ -441,9 +451,10 @@ int main(int argc, char** argv) {
         double n = std::strtod(number,&end);
         if (end != number && !*end) {
             const bool guided = preset && preset->room && preset->room->guided;
-            constexpr int extraTicks = (maxPasses-1)*passTicks + returnTicks;
-            const double limit = Scene::duration + (guided ? extraTicks*Scene::dt : 0);
-            if (n >= 0 && n <= limit) {
+            // Guided playback discovers its end as it flies. Only require
+            // that seek() can represent the requested tick.
+            if (n >= 0 && n*Scene::hz <= std::numeric_limits<int>::max() &&
+                (guided || n <= Scene::duration)) {
                 if (option("--frame")) return snapshot(n,preset);
                 if (argc == 4) {
                     if (!std::strcmp(argv[2],"rover")) return cameraSnapshot(n,preset,true);
@@ -461,17 +472,18 @@ int main(int argc, char** argv) {
               "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
               "Room only: add [--seed N] [--camera-angle degrees] after --scenario room.\n"
               "Both default to random. 0 looks forward, 90 looks straight down. Only --camera quad is available.\n"
+              "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
               "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
-              "  --guided                             Fly one baseline orbit, then let the host choose where to fly.\n"
-              "                                       Return to the pad when discovery slows or after %d search passes.\n"
+              "  --guided                             Fly one orbit, then explore through doorways using discovery and lidar.\n"
+              "                                       Return when the discovery rate reaches the cutoff. No pass limit.\n"
               "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate (default %g%%, enables guidance).\n"
               "Room --headless reports newly discovered surface samples and the host's current view score.\n"
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
-              maxPasses-1,100*defaultMinGain);
+              Room::minSpaces,Room::maxSpaces,100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 }

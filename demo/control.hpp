@@ -3,8 +3,10 @@
 #include "../robots/camera.hpp"
 #include "../robots/imu.hpp"
 #include "../robots/vehicles.hpp"
+#include "navigation.hpp"
 #include "survey.hpp"
 #include <optional>
+#include <vector>
 
 namespace demo {
 
@@ -56,17 +58,26 @@ struct Pilot {
     robots::CameraMount lens;
     Viewpoint from, to;
     int passes = 1, returnStart = -1;
-    bool landingCommand = false;
+    bool landingCommand = false, unsafeHint = false;
 
     Pilot(bool room = false, robots::CameraMount lens = quadLens)
         : state{room ? localStart : quadStart}, room(room), lens(lens) {}
     int descentTick() const {
-        return returnStart >= 0 ? returnStart + returnTicks : orbitEnd + (passes-1)*passTicks;
+        return home.empty() ? orbitEnd + (passes-1)*passTicks : home.back().tick;
     }
     void nextLeg(const std::optional<ScanHint>& hint);
     robots::Motors fly(const robots::Sample<robots::ImuReading>& motion,
                        const robots::Sample<robots::RgbFrame>& image,
-                       const std::optional<ScanHint>& hint = {});
+                       const std::optional<ScanHint>& hint = {},
+                       const robots::Sample<robots::LidarScan>* ranges = nullptr);
+
+private:
+    Navigation navigation;
+    int rangeTick = -1;
+    std::vector<sim::Vec3> trail;
+    struct Stop { int tick; Viewpoint view; };
+    std::vector<Stop> home;
+    void planReturn();
 };
 
 } // namespace demo

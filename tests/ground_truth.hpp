@@ -1,7 +1,8 @@
 #pragma once
 
+#include "../demo/indoor.hpp"
 #include "../demo/splat.hpp"
-#include "../physics/body.hpp"
+#include <limits>
 #include <vector>
 
 namespace demo {
@@ -18,7 +19,10 @@ struct Completeness {
 };
 
 // Test-only evaluation against the simulator geometry after the flight.
-Completeness measureCompleteness(const std::vector<sim::Box>& obstacles,
-                                 const std::vector<Gaussian>& splats);
+// Optionally measure coverage of just the first spaceCount spaces. Precision
+// always checks the whole scan, including glimpses through doorways.
+Completeness measureCompleteness(const IndoorLayout& indoor, const std::vector<sim::Box>& obstacles,
+                                 const std::vector<Gaussian>& splats,
+                                 std::size_t spaceCount = std::numeric_limits<std::size_t>::max());
 
 } // namespace demo
