@@ -1,11 +1,13 @@
 #pragma once
 
 #include "../demo/indoor.hpp"
-#include "../demo/splat.hpp"
+#include "../robots/splat.hpp"
 #include <limits>
 #include <vector>
 
 namespace demo {
+
+using robots::Gaussian;
 
 struct SurfaceCoverage {
     double covered = 0, area = 0; // Square metres.

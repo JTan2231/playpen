@@ -1,0 +1,25 @@
+#pragma once
+
+#include "scenarios.hpp"
+#include <functional>
+
+namespace demo {
+
+// A demo pairs a map source with placements and robot factories. Each run
+// gets a fresh map, its own sensor sources and independent controller state.
+template<class Robot>
+struct Spawn {
+    sim::Vec3 position;
+    std::function<Robot(const robots::CameraAppearance&)> build;
+};
+
+struct Setup {
+    MapSource map;
+    Spawn<robots::QuadRobot> quad;
+    std::optional<Spawn<robots::RoverRobot>> rover{};
+    std::optional<Scenario> scenario{};
+};
+
+Setup setupFor(const Scenario* scenario = nullptr, bool cameraOnly = false);
+
+} // namespace demo

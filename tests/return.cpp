@@ -1,8 +1,10 @@
+#include "../demo/routes.hpp"
 #include "../demo/scene.hpp"
 #include <cassert>
 #include <cstdio>
 
 using namespace demo;
+using namespace robots;
 using sim::Vec3;
 
 // Ignore floor contact at landing. Check walls, lintels, ceilings and cartons.
@@ -16,7 +18,8 @@ static bool clear(const Scene& scene, Vec3 p, Vec3 half) {
 }
 
 static void fly(Scene& scene, const std::optional<ScanHint>& hint = {}) {
-    scene.step(hint);
+    scene.quad.nodes.hint = hint;
+    scene.step();
     // A conservative envelope for the chassis and four spinning propellers.
     const auto up = scene.drone().orientation.rotate({0,0,1});
     const double radius = length(scene.drone().half);
@@ -32,9 +35,10 @@ static void aim(Scene& scene, Vec3 target, double yaw) {
 
 int main() {
     Scenario preset = *findScenario("room");
-    preset.room->seed = 17;
+    preset.room->map.seed = 17;
     preset.room->guided = true;
     Scene scene(&preset);
+    scene.quad.nodes.network.reset(); // Use scripted guidance instead of the scan host.
 
     while (scene.ticks < orbitEnd) fly(scene);
 

@@ -1,15 +1,24 @@
 #pragma once
 
 #include "survey.hpp"
-#include "../robots/camera.hpp"
+#include "camera.hpp"
 #include <vector>
 
-namespace demo {
+namespace robots {
+
+// Known surface colors and a height bound for low obstacles. These are
+// recognition cues only, without any obstacle or wall positions.
+struct SurfaceModel {
+    std::vector<std::uint32_t> floor, low;
+    double maxHeight = 0;
+};
 
 // The pilot and host each build a map from their own camera poses and RGB frames.
 class Navigation {
 public:
-    void observe(sim::Vec3 origin, sim::Quat view, const robots::RgbFrame& image);
+    Navigation() = default;
+    explicit Navigation(const SurfaceModel& model) : surfaces(model) {}
+    void observe(sim::Vec3 origin, sim::Quat view, const RgbFrame& image);
     bool empty() const { return cells.empty(); }
     bool clear(sim::Vec3 a, sim::Vec3 b) const;
     struct Route {
@@ -20,9 +29,10 @@ public:
 
 private:
     enum Cell : unsigned char { unknown, open, occluded };
+    SurfaceModel surfaces;
     std::vector<Cell> cells;
     bool fits(int index) const;
     double frontier(int index, sim::Vec3& direction) const;
 };
 
-} // namespace demo
+} // namespace robots

@@ -3,7 +3,7 @@
 #include "color.hpp"
 #include "../physics/math.hpp"
 
-namespace demo {
+namespace robots {
 
 // A thin 3D Gaussian with equal standard deviations along both tangents.
 struct Gaussian {
@@ -13,4 +13,4 @@ struct Gaussian {
     double opacity;
 };
 
-} // namespace demo
+} // namespace robots

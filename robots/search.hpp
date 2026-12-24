@@ -5,7 +5,7 @@
 #include <array>
 #include <vector>
 
-namespace demo {
+namespace robots {
 
 // Compare equal time windows. Only the baseline follows an orbit.
 class SurveySearch {
@@ -66,4 +66,4 @@ private:
     int elapsed() const { return int(passes.size())*passTicks; }
 };
 
-} // namespace demo
+} // namespace robots

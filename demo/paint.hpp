@@ -1,7 +1,7 @@
 #pragma once
 
 #include "color.hpp"
-#include "scene.hpp"
+#include "maps.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -100,13 +100,18 @@ struct RoomTexture {
     }
 };
 
+inline robots::CameraAppearance roomAppearance(std::uint32_t seed, const IndoorLayout& indoor) {
+    // The texture remains valid after the source and layout have gone away.
+    robots::CameraAppearance appearance;
+    appearance.obstacleTexture = [texture = RoomTexture{seed,indoor.spaces,indoor.firstBox}]
+        (std::size_t i, int axis, sim::Vec3 p, sim::Vec3 h, Color) {
+            return texture(i,axis,p,h,roomColors(i,texture.firstBox)[axis]);
+        };
+    return appearance;
+}
+
 inline robots::Camera roomCamera(robots::CameraMount mount, std::uint32_t seed, const IndoorLayout& indoor) {
-    // Keep a copy of the floor placements so copied scenes own their camera data.
-    return {mount,nullptr,nullptr,nullptr,
-            [texture = RoomTexture{seed,indoor.spaces,indoor.firstBox}]
-            (std::size_t i, int axis, sim::Vec3 p, sim::Vec3 h, Color) {
-                return texture(i,axis,p,h,roomColors(i,texture.firstBox)[axis]);
-            }};
+    return {mount,roomAppearance(seed,indoor)};
 }
 
 inline std::uint32_t paint(double x, double y) {

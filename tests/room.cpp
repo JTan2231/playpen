@@ -1,11 +1,13 @@
+#include "../demo/routes.hpp"
 #include "ground_truth.hpp"
 #include "../demo/render.hpp"
 #include "../demo/paint.hpp"
-#include "../demo/network.hpp"
+#include "../robots/network.hpp"
 #include <cassert>
 #include <cstdio>
 
 using namespace demo;
+using namespace robots;
 
 static bool sameLayout(const Scene& a, const Scene& b) {
     const auto& left = a.world.obstacles;
@@ -22,9 +24,9 @@ static void layout(Scenario preset) {
     auto other = preset;
     other.room->cameraAngle = 0;
     assert(sameLayout(scene, Scene(&other)));
-    other.room->spaces = scene.indoor.spaces.size();
+    other.room->map.spaces = scene.indoor.spaces.size();
     assert(sameLayout(scene, Scene(&other)));
-    ++other.room->seed;
+    ++other.room->map.seed;
     assert(!sameLayout(scene, Scene(&other)));
     const auto& boxes = scene.world.obstacles;
     const auto first = scene.indoor.firstBox;
@@ -65,7 +67,7 @@ static void textures(Scenario preset) {
     Scene scene(&preset);
     auto& world = scene.world;
     auto& eye = world.bodies.front();
-    const auto seed = preset.room->seed;
+    const auto seed = preset.room->map.seed;
     // With cartons removed, the floor grid must line up in world coordinates
     // even when the camera moves from one floor slab to another.
     world.obstacles.resize(scene.indoor.firstBox);
@@ -126,9 +128,8 @@ static Result circuit(Scenario preset, double degrees) {
     assert(!scene.hasRover() && scene.world.bodies.size() == 1);
     assert(length(scene.drone().position - roomStart) < 1e-9);
     const robots::CameraMount mount{quadLens.offset, Quat::axisAngle({0,1,0}, degrees*sim::pi/180)};
-    const auto lens = roomCamera(mount,preset.room->seed,scene.indoor);
-    RoomNetwork network(preset.room->wifi,degrees,guided,preset.room->minGain);
-    network.step(scene.ticks,scene.quad.sensors);
+    const auto lens = roomCamera(mount,preset.room->map.seed,scene.indoor);
+    auto& network = *scene.quad.nodes.network;
     double sweep = 0, peak = 0, minInward = 1;
     bool leftEllipse = false, crossedHall = false, reachedRoom = false;
     std::size_t baseline = 0;
@@ -148,8 +149,7 @@ static Result circuit(Scenario preset, double degrees) {
                 assert(length(target-last) <= maxStep+0.1);
             }
         }
-        scene.step(network.feedback());
-        network.step(scene.ticks,scene.quad.sensors);
+        scene.step();
         const auto p = scene.drone().position;
         peak = std::max(peak,p.z);
         const double radius = std::hypot(p.x/roomRadiusX,p.y/roomRadiusY);
@@ -245,6 +245,7 @@ static Result circuit(Scenario preset, double degrees) {
 static void lostLink(Scenario preset) {
     preset.room->guided = true;
     Scene scene(&preset);
+    scene.quad.nodes.network.reset(); // Feed a scripted sequence directly to the pilot.
     const int lost = orbitEnd + 4*legTicks;
     while (scene.ticks < scene.endTick()) {
         std::optional<ScanHint> hint;
@@ -252,7 +253,8 @@ static void lostLink(Scenario preset) {
             const auto action = scene.ticks == orbitEnd ? ScanAction::extend : ScanAction::survey;
             hint = ScanHint{scene.ticks-1,{surveyMax,sim::pi},action};
         }
-        scene.step(hint);
+        scene.quad.nodes.hint = hint;
+        scene.step();
         const auto p = scene.drone().position-roomPad;
         if (scene.ticks == lost) assert(length(p-surveyMax) < 0.1);
         if (scene.ticks > lost && scene.ticks < lost+returnTicks) assert(p.z > 1.8);
@@ -267,7 +269,7 @@ int main() {
     const auto* room = findScenario("room");
     assert(room && room->room && !room->hasFault());
     Scenario preset = *room;
-    preset.room->seed = 17;
+    preset.room->map.seed = 17;
     layout(preset);
     textures(preset);
     lostLink(preset);

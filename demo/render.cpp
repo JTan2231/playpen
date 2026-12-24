@@ -54,7 +54,7 @@ bool hidesFloor(const IndoorLayout& indoor, const Wall& side, const Box& wall) {
 void drawRoom(Raster& r, const Scene& scene) {
     const auto& indoor = scene.indoor;
     const auto& map = scene.world.obstacles;
-    const RoomTexture texture{scene.scenario->room->seed, indoor.spaces, indoor.firstBox};
+    const RoomTexture texture{indoor.seed, indoor.spaces, indoor.firstBox};
     auto paintedBox = [&](std::size_t i, Color base) {
         const Box& b = map[i];
         r.box(b.center,b.half,[&](int axis, Vec3 p) {
@@ -85,9 +85,9 @@ void drawRoom(Raster& r, const Scene& scene) {
 // Paint and shade the static floor once by projecting samples back to Z=0.
 void ground(Raster& r, const Scene& scene) {
     const auto& map = scene.world.obstacles;
-    const bool room = !scene.hasRover();
+    const bool room = !scene.indoor.spaces.empty();
     const auto& indoor = scene.indoor;
-    const std::size_t floors = room ? indoor.spaces.size() : 1;
+    const std::size_t floors = room ? indoor.spaces.size() : !map.empty();
     for (int y = 0; y < height*2; ++y) {
         const double v = (y-r.originY)/(2*r.scale*se);
         for (int x = 0; x < pitch; ++x) {
@@ -112,7 +112,9 @@ void ground(Raster& r, const Scene& scene) {
             c = mix(c,0x040810,0.66 - edge*1.4);
             r.samples[y*pitch + x] = {c, -100};
             if (floor == floors) continue;
-            c = room ? roomPaint(p.x,p.y,indoor.spaces[floor].hall) : paint(p.x,p.y);
+            if (room) c = roomPaint(p.x,p.y,indoor.spaces[floor].hall);
+            else if (scene.appearance.floorPaint) c = scene.appearance.floorPaint(p.x,p.y);
+            else c = 0xc1cfdc;
             for (std::size_t i = room ? indoor.firstBox : 1; i < map.size(); ++i) {
                 const Box& box = map[i];
                 const Vec3 q = p - box.center;
@@ -255,14 +257,14 @@ void shadow(Raster& r, Vec3 p, bool aerial) {
 } // namespace
 
 Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*height) {
-    if (!scene.hasRover()) fitIndoor(raster,scene.indoor);
+    if (!scene.indoor.spaces.empty()) fitIndoor(raster,scene.indoor);
     ground(raster,scene);
     raster.resolve(background.data(), 0, 0, width, height);
 }
 
 // The camera and scenery never move. Save and restore only the patches
 // containing robots and their shadows, even when the patches overlap.
-const Color* Renderer::frame(const Scene& scene, const Scene* healthy, const NetworkStats* network) {
+const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
     struct Patch { int l,t,r,b; };
     auto patch = [&](Vec3 p) {
         Vec3 hi = raster.project(p);
@@ -289,8 +291,8 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy, const Net
     saved.clear();
     rows([&](Sample* row, int n) { saved.insert(saved.end(),row,row+n); });
     if (ghostCar || ghostDrone) {
-        if (ghostCar) drawRover(raster,healthy->car(),healthy->rover);
-        if (ghostDrone) drawDrone(raster,healthy->drone(),healthy->quad);
+        if (ghostCar) drawRover(raster,healthy->car(),healthy->rover->outputs);
+        if (ghostDrone) drawDrone(raster,healthy->drone(),healthy->quad.outputs);
         // Tint only visible reference geometry. Restoring depth prevents double
         // blending on overlaps and keeps the real robots in the foreground.
         auto base = saved.begin();
@@ -306,11 +308,11 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy, const Net
     }
     if (scene.hasRover()) shadow(raster,scene.car().position,false);
     shadow(raster,scene.drone().position,true);
-    const auto* p = scene.scenario;
+    const auto& p = scene.scenario;
     const unsigned wheels = p && p->active(scene.ticks,p->roverStart) ? p->mask : 0;
     const unsigned rotors = p && p->active(scene.ticks,p->quadStart) ? p->mask : 0;
-    if (scene.hasRover()) drawRover(raster,scene.car(),scene.rover,wheels);
-    drawDrone(raster,scene.drone(),scene.quad,rotors);
+    if (scene.hasRover()) drawRover(raster,scene.car(),scene.rover->outputs,wheels);
+    drawDrone(raster,scene.drone(),scene.quad.outputs,rotors);
     for (auto area : areas)
         raster.resolve(pixels.data(), area.l, area.t, area.r, area.b);
     auto src = saved.begin();
@@ -319,7 +321,7 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy, const Net
         src += n;
     });
     if (!scene.hasRover()) highlightDrone(pixels.data(),raster,scene.drone().position);
-    telemetry(pixels.data(),scene,network);
+    telemetry(pixels.data(),scene);
     return pixels.data();
 }
 

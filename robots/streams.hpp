@@ -12,12 +12,15 @@
 
 namespace robots {
 
+enum class SensorFault { none, noise, spikes, bias, offline };
+
 // Only sources see this snapshot. dt is the duration of one physics tick.
 struct SensorInput {
     const sim::World& world;
     std::size_t body;
     int tick;
     double dt;
+    SensorFault fault = SensorFault::none;
 };
 
 // A name identifies one stream on one robot. T defines its payload format.
@@ -53,6 +56,9 @@ public:
     }
 
     void sample(const SensorInput& input) {
+        // Always seed streams on tick zero. An outage keeps the last
+        // actual samples, including their capture times.
+        if (input.tick && input.fault == SensorFault::offline) return;
         for (auto& pair : entries) {
             auto& e = pair.second;
             if (input.tick % e.period == 0) e.capture(input, e.buffer);

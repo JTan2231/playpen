@@ -17,29 +17,29 @@ static void singleMotor() {
         s->step();
     }
     // Launch saturates the drive command. Only the front-left motor is affected.
-    const double full = healthy.rover.wheels[0].speed;
-    assert(full > 0 && std::abs(weak.rover.wheels[0].speed / full - 0.8) < 0.01);
-    assert(std::abs(cut.rover.wheels[0].speed) < 1e-6);
-    assert(cut.rover.wheels[1].speed == healthy.rover.wheels[1].speed);
-    assert(weak.quad.speed[0] < healthy.quad.speed[0]);
+    const double full = healthy.rover->outputs.wheels[0].speed;
+    assert(full > 0 && std::abs(weak.rover->outputs.wheels[0].speed / full - 0.8) < 0.01);
+    assert(std::abs(cut.rover->outputs.wheels[0].speed) < 1e-6);
+    assert(cut.rover->outputs.wheels[1].speed == healthy.rover->outputs.wheels[1].speed);
+    assert(weak.quad.outputs.speed[0] < healthy.quad.outputs.speed[0]);
 
     advanceTo(healthy, 3.2);
     advanceTo(cut, 3.2);
-    assert(cut.distance < healthy.distance && cut.rover.wheels[0].speed > 5); // Free rolling.
-    assert(cut.quad.speed == healthy.quad.speed);
+    assert(cut.distance < healthy.distance && cut.rover->outputs.wheels[0].speed > 5); // Free rolling.
+    assert(cut.quad.outputs.speed == healthy.quad.outputs.speed);
     cut.step();
-    assert(cut.quad.speed[0] > 0 && cut.quad.speed[0] < healthy.quad.speed[0]);
+    assert(cut.quad.outputs.speed[0] > 0 && cut.quad.outputs.speed[0] < healthy.quad.outputs.speed[0]);
     advanceTo(cut, 3.7);
-    assert(cut.quad.speed[0] < 1);
+    assert(cut.quad.outputs.speed[0] < 1);
 }
 
 static void dropout() {
     Scene brief(findScenario("short")), extended(findScenario("long"));
     advanceTo(brief, 3.7);
     advanceTo(extended, 3.7);
-    assert(brief.quad.speed[0] > 100 && extended.quad.speed[0] < 1);
+    assert(brief.quad.outputs.speed[0] > 100 && extended.quad.outputs.speed[0] < 1);
     advanceTo(extended, 3.9);
-    assert(extended.quad.speed[0] > 100);
+    assert(extended.quad.outputs.speed[0] > 100);
     advanceTo(brief, 7);
     advanceTo(extended, 7);
     assert(brief.drone().position.z > 1.2 && extended.drone().position.z < 0.7);
@@ -63,7 +63,7 @@ int main() {
 
     Scene blackout(findScenario("blackout"));
     advanceTo(blackout, 19);
-    for (double w : blackout.quad.speed) assert(w < 1);
+    for (double w : blackout.quad.outputs.speed) assert(w < 1);
     advanceTo(blackout, Scene::duration);
     assert(blackout.distance > 2*lap + 2 && sim::length(blackout.car().velocity) > 1);
     std::puts("Motor fault tests passed");

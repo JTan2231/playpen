@@ -1,5 +1,4 @@
 #include "hud.hpp"
-#include "network.hpp"
 #include "render.hpp"
 #include "viewer.hpp"
 #include "window.hpp"
@@ -25,6 +24,7 @@
 
 namespace {
 using namespace demo;
+using namespace robots;
 using Clock = std::chrono::steady_clock;
 using Cases = std::vector<const Scenario*>;
 volatile std::sig_atomic_t quit = 0;
@@ -68,16 +68,11 @@ int writeImage(const Color* pixels) {
 struct Playback {
     Scene scene;
     std::optional<Scene> healthy;
-    std::optional<RoomNetwork> network;
     int stop;
 
-    Playback(const Scenario* preset, bool reel, bool cameraOnly = false) : scene(preset) {
+    Playback(const Scenario* preset, bool reel, bool cameraOnly = false)
+        : scene(setupFor(preset, cameraOnly)) {
         if (!cameraOnly && preset && preset->hasFault()) healthy.emplace();
-        if (preset && preset->room && (!cameraOnly || preset->room->guided)) {
-            const auto& room = *preset->room;
-            network.emplace(room.wifi,room.cameraAngle,room.guided,room.minGain);
-            network->step(scene.ticks,scene.quad.sensors);
-        }
         constexpr int clip = 8 * Scene::hz;
         const int end = Scene::duration * Scene::hz;
         stop = reel && preset->quadStart < clip ? clip : end;
@@ -86,18 +81,15 @@ struct Playback {
 
     void advance(int ticks) {
         for (int i = 0; i < ticks && scene.ticks < stop; ++i) {
-            scene.step(network ? network->feedback() : std::nullopt);
-            if (network) {
-                network->step(scene.ticks,scene.quad.sensors);
-                stop = scene.endTick();
-            }
+            scene.step();
+            if (scene.quad.nodes.pilot.guided) stop = scene.endTick();
             if (healthy) healthy->step();
         }
-        if (network && scene.ticks == stop) network->finish();
+        if (scene.ticks == stop && scene.quad.nodes.network) scene.quad.nodes.network->finish();
     }
 
     const Color* frame(Renderer& renderer) const {
-        return renderer.frame(scene, healthy ? &*healthy : nullptr, network ? &network->stats() : nullptr);
+        return renderer.frame(scene, healthy ? &*healthy : nullptr);
     }
 
     bool seek(double time) {
@@ -113,7 +105,7 @@ struct Playback {
         const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
                             : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
                             : "NO SURFACES RECONSTRUCTED";
-        const auto& host = network->host();
+        const auto& host = scene.quad.nodes.network->host();
         return SplatViewer(host.splats(),message,host.discovery().total());
     }
 };
@@ -122,6 +114,7 @@ int roomReport(const Scenario* preset, bool capture = false) {
     Playback run(preset,false);
     const auto& s = run.scene;
     const auto& room = *preset->room;
+    const auto launchPosition = s.drone().position;
     double peak = 0, travel = 0;
     while (s.ticks < run.stop) {
         const auto previous = s.drone().position;
@@ -133,9 +126,10 @@ int roomReport(const Scenario* preset, bool capture = false) {
         auto viewer = run.viewer();
         return writeImage(viewer.frame());
     }
-    const auto& host = run.network->host();
+    const auto& host = s.quad.nodes.network->host();
+    const auto& noise = s.quad.sensors.config().noise;
     const auto& wifi = room.wifi;
-    const auto& stats = run.network->stats();
+    const auto& stats = s.quad.nodes.network->stats();
     const auto model = host.splats();
     const auto& discovery = host.discovery();
     const auto halls = s.indoor.hallCount();
@@ -146,15 +140,15 @@ int roomReport(const Scenario* preset, bool capture = false) {
                 "Guidance: %s, %d hints received by quad\n"
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Room scan: %d RGB frames, %zu Gaussians\n",
-                room.guided ? "survey" : "circuit",room.seed,s.indoor.spaces.size()-halls,halls,
+                room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
                 halls == 1 ? "" : "s",s.world.obstacles.size()-s.indoor.firstBox,room.cameraAngle,travel,peak,
-                sim::length(s.drone().position - roomStart),wifi.quadNetwork,wifi.hostNetwork,
+                sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
                 wifi.connected() ? "connected" : "offline",wifi.mbps,
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
                 stats.camera,stats.imu,stats.dropped,room.guided ? "on" : "off",stats.feedback,
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
-    if (room.noise.enabled())
-        std::printf("Sensor noise (1-100): %s\n",noiseLevels(room.noise).c_str());
+    if (noise.enabled())
+        std::printf("Sensor noise (1-100): %s\n",noiseLevels(noise).c_str());
     if (room.guided) {
         std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
         const auto& search = host.progress();
@@ -225,7 +219,7 @@ int cameraSnapshot(double time, const Scenario* preset, bool rover) {
         return 1;
     }
     if (!run.seek(time)) return 1;
-    const auto& sensors = rover ? scene.rover.sensors : scene.quad.sensors;
+    const auto& sensors = rover ? scene.rover->sensors : scene.quad.sensors;
     const auto& frame = sensors.latest(camera).value;
     std::printf("P6\n%d %d\n255\n",frame.width,frame.height);
     return std::fwrite(frame.pixels.data(),1,frame.pixels.size(),stdout) == frame.pixels.size() ? 0 : 1;
@@ -258,14 +252,17 @@ void terminal(const Color* pixels, const Scene& scene) {
         }
         out += "\033[0m\r\n";
     }
-    const auto* p = scene.scenario;
-    if (!scene.hasRover() && p->room->guided) {
+    const auto& p = scene.scenario;
+    if (p && p->room && scene.quad.nodes.pilot.guided) {
         const auto phase = surveyPhase(scene);
         std::snprintf(buf,sizeof buf,"%5.2f s  %-10s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
-                      scene.time(),phase.label,scene.drone().position.z,p->room->cameraAngle,p->room->seed);
-    } else if (!scene.hasRover()) {
+                      scene.time(),phase.label,scene.drone().position.z,p->room->cameraAngle,scene.indoor.seed);
+    } else if (p && p->room) {
         std::snprintf(buf,sizeof buf,"%5.2f s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
-                      scene.time(),scene.drone().position.z,p->room->cameraAngle,p->room->seed);
+                      scene.time(),scene.drone().position.z,p->room->cameraAngle,scene.indoor.seed);
+    } else if (!scene.hasRover()) {
+        std::snprintf(buf,sizeof buf,"%5.2f s  Quad %.2f m  Ctrl+C to exit",
+                      scene.time(),scene.drone().position.z);
     } else if (p) {
         std::snprintf(buf,sizeof buf,"%5.2f s  %-27s Rover %.2f m/s%s  Quad %.2f m%s",
                       scene.time(),p->title,sim::length(scene.car().velocity),
@@ -277,9 +274,10 @@ void terminal(const Color* pixels, const Scene& scene) {
                       std::max(0.0,scene.drone().position.z-scene.drone().half.z));
     }
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
-    if (!scene.hasRover() && p->room->noise.enabled()) {
+    const auto& noise = scene.quad.sensors.config().noise;
+    if (noise.enabled()) {
         out += "\r\n";
-        out.append("Noise " + noiseLevels(p->room->noise),0,cols);
+        out.append("Noise " + noiseLevels(noise),0,cols);
     }
     std::fputs(out.c_str(),stdout);
     std::fflush(stdout);
@@ -325,7 +323,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
         else if (!window.present(pixels)) break;
         run.advance(Scene::hz/fps);
         if (run.scene.ticks == run.stop) {
-            if (!useTerminal && run.network) {
+            if (!useTerminal && run.scene.quad.nodes.network) {
                 inspect(window,run.viewer());
                 break;
             }
@@ -366,13 +364,13 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 }
                 if (name == "--imu-noise") noise.imu = number;
                 else noise.camera = number;
-            } else if (name == "--seed") room.seed = number;
+            } else if (name == "--seed") room.map.seed = number;
             else if (name == "--spaces") {
-                if (number < Room::minSpaces || number > Room::maxSpaces) {
-                    std::fprintf(stderr,"Expected --spaces from %u to %u.\n",Room::minSpaces,Room::maxSpaces);
+                if (number < IndoorSource::minSpaces || number > IndoorSource::maxSpaces) {
+                    std::fprintf(stderr,"Expected --spaces from %u to %u.\n",IndoorSource::minSpaces,IndoorSource::maxSpaces);
                     return false;
                 }
-                room.spaces = number;
+                room.map.spaces = number;
             } else if (name == "--quad-network") wifi.quadNetwork = number;
             else if (name == "--host-network") wifi.hostNetwork = number;
             else if (number >= 1 && number <= 10000) wifi.mbps = number;
@@ -424,8 +422,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
     }
     // Choose once per invocation. The same seed and space count reproduce
     // the layout regardless of any camera angle override.
-    if (!seen.count("--seed")) room.seed = std::random_device{}();
-    if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.seed)() % 901) / 10.0;
+    if (!seen.count("--seed")) room.map.seed = std::random_device{}();
+    if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.map.seed)() % 901) / 10.0;
     return true;
 }
 
@@ -506,7 +504,7 @@ int main(int argc, char** argv) {
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
-              Room::minSpaces,Room::maxSpaces,100*defaultMinGain);
+              IndoorSource::minSpaces,IndoorSource::maxSpaces,100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 }

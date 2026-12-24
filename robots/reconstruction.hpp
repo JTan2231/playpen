@@ -2,20 +2,23 @@
 
 #include "control.hpp"
 #include "discovery.hpp"
+#include "sensors.hpp"
 #include "splat.hpp"
 #include <deque>
+#include <optional>
 #include <vector>
 
-namespace demo {
+namespace robots {
 
 // The host works in launch-relative coordinates using the camera
 // calibration and delivered sensor samples.
 class RoomScan {
 public:
-    explicit RoomScan(double degrees) : lens(roomLens(degrees)) {}
+    explicit RoomScan(CameraMount lens, const SurfaceModel& surfaces = {})
+        : lens(lens), navigation(surfaces) {}
     // Return the timestamp of a newly reconstructed, usable keyframe.
-    std::optional<int> read(const robots::Sample<robots::ImuReading>& motion,
-                            const robots::Sample<robots::RgbFrame>* image);
+    std::optional<int> read(const Sample<ImuReading>& motion,
+                            const Sample<RgbFrame>* image);
     int frames() const { return frameCount; }
     const Discovery& discovery() const { return survey; }
     Viewpoint nextView(std::optional<Viewpoint> start = {}) const;
@@ -27,7 +30,7 @@ private:
         sim::Vec3 origin;
         sim::Quat rotation;
         int tick;
-        robots::RgbFrame image;
+        RgbFrame image;
     };
     struct Patch {
         sim::Vec3 origin;
@@ -38,7 +41,7 @@ private:
         std::vector<int> pixels;
     };
 
-    robots::CameraMount lens;
+    CameraMount lens;
     Estimate pose{localStart};
     int frameCount = 0;
     std::deque<Exposure> views;
@@ -52,4 +55,4 @@ private:
     void sampleSurfaces(std::size_t first, int stride, F emit) const;
 };
 
-} // namespace demo
+} // namespace robots

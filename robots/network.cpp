@@ -1,6 +1,6 @@
 #include "network.hpp"
 
-namespace demo {
+namespace robots {
 
 std::optional<ScanHint> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion) return std::nullopt;
@@ -25,7 +25,7 @@ std::optional<ScanHint> ScanNode::receive(const QuadPacket& packet) {
     return ScanHint{tick,target,action};
 }
 
-void RoomNetwork::step(int tick, const robots::Streams& sensors) {
+void RoomNetwork::step(int tick, const Streams& sensors) {
     if (!wifi.connected() || tick <= lastTick) return;
     lastTick = tick;
     deliverUploads(tick);
@@ -79,4 +79,4 @@ void RoomNetwork::finish() {
     deliverFeedback(downlink.idleTick());
 }
 
-} // namespace demo
+} // namespace robots

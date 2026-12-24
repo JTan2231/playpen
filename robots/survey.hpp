@@ -1,27 +1,18 @@
 #pragma once
 
-#include "scenarios.hpp"
-#include <array>
+#include "timing.hpp"
+#include "../physics/math.hpp"
+#include <cstdint>
 
-namespace demo {
+namespace robots {
+
+inline constexpr double defaultMinGain = 0.05;
 
 constexpr double roomRadiusX = 4.5, roomRadiusY = 1.25, roomHeight = 2.0;
 constexpr int orbitStart = ticksAt(3200), orbitEnd = ticksAt(20000);
 constexpr int passTicks = orbitEnd - orbitStart, decisionTick = ticksAt(19000);
 constexpr int legTicks = passTicks/6, returnTicks = 6*tickRate;
 constexpr int hintLifetime = tickRate/2;
-
-// Known floor paint for visual navigation.
-constexpr std::uint32_t roomFloor = 0xc5d1d8, roomSeam = 0x92a5b3;
-constexpr std::uint32_t hallFloor = 0x92bdbd, hallSeam = 0x638c92;
-
-// Cartons always sit below the crossing height.
-constexpr double maxCartonHeight = 1.4;
-constexpr std::array<std::uint32_t,3> cartonColors[] = {
-    {0x986343,0xc38654,0xefb477}, {0x4b7092,0x6795bc,0x9bc6e9},
-    {0xaf8153,0xd3a571,0xf2cf96}, {0xa5573e,0xd47450,0xff986d},
-    {0x577a76,0x74a59d,0x9cd2c4}
-};
 
 // Only the baseline corridor is known clear before any observations.
 constexpr sim::Vec3 surveyMin{-0.8,-roomRadiusY,roomHeight};
@@ -48,4 +39,4 @@ struct ScanHint {
     ScanAction action = ScanAction::survey;
 };
 
-} // namespace demo
+} // namespace robots

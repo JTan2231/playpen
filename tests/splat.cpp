@@ -1,11 +1,11 @@
-#include "../demo/network.hpp"
+#include "../robots/network.hpp"
 #include "../demo/viewer.hpp"
 #include "../demo/raster.hpp"
-#include "../demo/scenarios.hpp"
 #include <cassert>
 #include <cstdio>
 
 using namespace demo;
+using namespace robots;
 
 // No simulated bodies or obstacles. Move the camera sideways 20 cm per
 // exposure and supply a patch of known disparity in the RGB stream.
@@ -25,8 +25,8 @@ static void stereo(int shift, double depth) {
         return image;
     });
 
-    RoomScan scan(0);
-    RoomNetwork network({},0,true);
+    RoomScan scan(quadCameraMount(0));
+    RoomNetwork network({},{quadCameraMount(0),true});
     int firstScore = 0, firstTick = -1;
     bool delivered = false;
     for (int tick = 0; tick <= 8*framePeriod; ++tick) {

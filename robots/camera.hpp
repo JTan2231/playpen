@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace robots {
@@ -26,8 +27,8 @@ struct CameraMount {
     sim::Quat rotation{};
 };
 
-struct Camera {
-    CameraMount mount;
+// Supplied by the environment, independently of the robot's calibration.
+struct CameraAppearance {
     // Optional 0xRRGGBB colors for obstacle zero's top, other bodies,
     // and obstacle faces perpendicular to X, Y and Z respectively.
     std::uint32_t (*floorPaint)(double x, double y) = nullptr;
@@ -37,6 +38,13 @@ struct Camera {
     using Texture = std::function<std::uint32_t(std::size_t index, int axis, sim::Vec3 point,
                                                 sim::Vec3 half, std::uint32_t color)>;
     Texture obstacleTexture{};
+};
+
+struct Camera : CameraAppearance {
+    CameraMount mount;
+
+    Camera(CameraMount mount = {}, CameraAppearance appearance = {})
+        : CameraAppearance(std::move(appearance)), mount(mount) {}
 
     // Ray through the pixel center in camera axes, 90 degree horizontal FOV.
     static sim::Vec3 ray(int x, int y) {

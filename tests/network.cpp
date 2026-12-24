@@ -1,20 +1,20 @@
-#include "../demo/network.hpp"
+#include "../robots/network.hpp"
 #include <cassert>
 #include <cstdio>
 
-using namespace demo;
+using namespace robots;
 
-static robots::Streams onboard() {
-    robots::Streams sensors;
-    sensors.add(imu,1,[](const robots::SensorInput&) {
-        return robots::ImuReading{{0,0,9.81},{}};
+static Streams onboard() {
+    Streams sensors;
+    sensors.add(imu,1,[](const SensorInput&) {
+        return ImuReading{{0,0,9.81},{}};
     });
-    sensors.add(camera,framePeriod,[](const robots::SensorInput&) { return robots::RgbFrame{}; });
+    sensors.add(camera,framePeriod,[](const SensorInput&) { return RgbFrame{}; });
     return sensors;
 }
 
 static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
-    RoomNetwork network(wifi,45,true);
+    RoomNetwork network(wifi,{quadCameraMount(45),true});
     auto sensors = onboard();
     sim::World empty;
     for (int tick = 0; tick <= 2*framePeriod; ++tick) {
@@ -44,8 +44,8 @@ static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
 static void roundTrip(int mbps, int uploadTicks) {
     WifiSettings wifi;
     wifi.mbps = mbps;
-    RoomNetwork baseline(wifi,45,false);
-    RoomNetwork guided(wifi,45,true);
+    RoomNetwork baseline(wifi,{quadCameraMount(45)});
+    RoomNetwork guided(wifi,{quadCameraMount(45),true});
     auto sensors = onboard();
     sim::World empty;
     // Guidance adds a reply one tick later. The upload is identical.
@@ -69,9 +69,9 @@ static void roundTrip(int mbps, int uploadTicks) {
 }
 
 static void pairing() {
-    ScanNode host(45, true);
-    QuadPacket packet{robots::Sample<robots::ImuReading>{0, {{0,0,9.81},{}}},
-                      robots::Sample<robots::RgbFrame>{framePeriod, {}}};
+    ScanNode host({quadCameraMount(45),true});
+    QuadPacket packet{Sample<ImuReading>{0, {{0,0,9.81},{}}},
+                      Sample<RgbFrame>{framePeriod, {}}};
     assert(!host.receive(packet)); // Mismatched timestamps.
     packet.image->tick = 0;
     auto first = host.receive(packet);
@@ -83,7 +83,7 @@ static void pairing() {
 static void slowLink() {
     WifiSettings wifi;
     wifi.mbps = 60;
-    RoomNetwork network(wifi,45,true);
+    RoomNetwork network(wifi,{quadCameraMount(45),true});
     auto sensors = onboard();
     sim::World empty;
     for (int tick = 0; tick <= 4*framePeriod; ++tick) {
@@ -172,15 +172,20 @@ static void searchDecisions() {
     assert(zero.reason() == SurveySearch::Stop::diminishing);
 }
 
-static robots::Motors fly(Pilot& pilot, int tick, std::optional<ScanHint> hint = {}) {
-    static const robots::Sample<robots::RgbFrame> image{0,{}};
-    return pilot.fly({tick,{{0,0,9.81},{}}},image,hint);
+// A simple hover reference isolates pilot decisions from the demo routes.
+static const FlightPlan hover{localStart, {0x08dfcd,{},0.69}, [](double) {
+    return Target{{0,0,roomHeight},{},{},0,0};
+}};
+
+static Motors fly(Pilot& pilot, int tick, std::optional<ScanHint> hint = {}) {
+    static const Sample<RgbFrame> image{0,{}};
+    return pilot.fly({tick,{{0,0,9.81},{}}},image,SensorConfig{quadLens},hint);
 }
 
 constexpr Viewpoint left{{1.5,1,2.5}}, right{{1.5,-1,2.5}};
 
 static void baseline() {
-    Pilot nominal(true), guided(true);
+    Pilot nominal(hover,false), guided(hover,true);
     for (int tick : {2*tickRate, 8*tickRate, orbitEnd-1}) {
         auto action = tick < decisionTick ? ScanAction::survey : ScanAction::extend;
         assert(fly(nominal,tick) == fly(guided,tick,ScanHint{tick-1,{{1,1,3},1},action}));
@@ -192,22 +197,22 @@ static void baseline() {
     auto extend = [](int tick) { return ScanHint{tick,left,ScanAction::extend}; };
     for (auto hint : {extend(orbitEnd-hintLifetime), extend(orbitEnd+1),
                       ScanHint{orbitEnd-1,left}, ScanHint{decisionTick,{},ScanAction::land}}) {
-        Pilot pilot(true);
+        Pilot pilot(hover,true);
         fly(pilot,orbitEnd,hint);
         assert(pilot.passes == 1 && !pilot.landingCommand);
     }
-    Pilot fallback(true);
+    Pilot fallback(hover,true);
     fly(fallback,orbitEnd);
     fly(fallback,orbitEnd,extend(orbitEnd-1)); // Same sample cannot reopen the decision.
     fly(fallback,orbitEnd+1,extend(orbitEnd));
     assert(fallback.passes == 1 && !fallback.landingCommand);
-    Pilot course;
+    Pilot course(hover,false);
     fly(course,orbitEnd,extend(orbitEnd-1));
     assert(course.passes == 1 && !course.landingCommand);
 }
 
 static void pilotFeedback() {
-    Pilot pilot(true), mirrored(true);
+    Pilot pilot(hover,true), mirrored(hover,true);
     fly(pilot,orbitEnd,ScanHint{orbitEnd-hintLifetime+1,left,ScanAction::extend});
     fly(mirrored,orbitEnd,ScanHint{orbitEnd-1,right,ScanAction::extend});
     assert(pilot.passes == 2 && length(pilot.to.position-left.position) == 0);
@@ -241,8 +246,33 @@ static void pilotFeedback() {
     assert(pilot.passes == 2 && pilot.landingCommand && pilot.returnStart == end);
 }
 
+static void asynchronousSensors() {
+    Pilot pilot(hover,true);
+    SensorConfig sensors{quadLens};
+    sensors.imuPeriod = 5;
+    sensors.cameraPeriod = 17;
+    const Sample<RgbFrame> image{0,{}};
+    auto observe = [&](int tick, const ScanHint& hint) {
+        assert(tick % sensors.imuPeriod == 0);
+        pilot.fly({tick,{{0,0,9.81},{}}},image,sensors,hint);
+    };
+
+    observe(orbitEnd,{orbitEnd-1,left,ScanAction::extend});
+    const int next = orbitEnd+legTicks;
+    observe(next-2,{next-3,right});
+    assert(length(pilot.to.position-left.position) == 0);
+    observe(next+3,{next-3,right});
+    assert(length(pilot.to.position-right.position) == 0);
+    observe(next+8,{next+2,left});
+    assert(length(pilot.to.position-right.position) == 0);
+    observe(next+legTicks+1,{next+legTicks,{},ScanAction::land});
+    assert(pilot.landingCommand && pilot.returnStart == next+legTicks+1);
+    assert(pilot.descentTick() >= pilot.returnStart+returnTicks);
+    assert(pilot.descentTick()%sensors.cameraPeriod == 0);
+}
+
 static void pilotLimits() {
-    Pilot pilot(true);
+    Pilot pilot(hover,true);
     fly(pilot,orbitEnd,ScanHint{orbitEnd-1,{{-10,-10,-10},2},ScanAction::extend});
     assert(length(pilot.to.position-surveyMin) == 0 && pilot.to.yaw == maxTurn);
     for (int i = 1; i <= 4; ++i) {
@@ -254,7 +284,7 @@ static void pilotLimits() {
     assert(length(pilot.to.position-surveyMax) == 0);
 
     // The pilot accepts fresh extensions until the host orders a return.
-    Pilot ongoing(true);
+    Pilot ongoing(hover,true);
     constexpr int finish = orbitEnd + 64*passTicks;
     for (int tick = orbitEnd; tick < finish; tick += legTicks) {
         const int elapsed = tick-orbitEnd;
@@ -285,6 +315,7 @@ int main() {
     searchDecisions();
     baseline();
     pilotFeedback();
+    asynchronousSensors();
     pilotLimits();
     std::puts("Wi-Fi stream and scan node tests passed");
 }

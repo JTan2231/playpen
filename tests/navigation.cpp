@@ -1,10 +1,13 @@
-#include "../demo/navigation.hpp"
-#include "../demo/discovery.hpp"
-#include "../demo/paint.hpp"
+#include "../demo/maps.hpp"
+#include "../robots/discovery.hpp"
+#include "../robots/navigation.hpp"
+#include "../robots/sensors.hpp"
 #include <cassert>
 #include <cstdio>
+#include <utility>
 
 using namespace demo;
+using namespace robots;
 using sim::Vec3;
 
 constexpr Vec3 start{3,5,roomHeight}, corner{7,5,roomHeight}, beyond{7,8,roomHeight};
@@ -22,9 +25,9 @@ static Navigation mapCorner(double width) {
         {{5,11+width/4,1.5},{0.1,6-width/4,1.5}},
         {{5,5,2.75},{0.1,width/2,0.25}}
     };
-    Navigation nav;
+    Navigation nav(indoorSurfaces);
     auto& body = world.bodies.front();
-    const robots::Camera camera{roomLens(45),[](double,double) { return roomFloor; }};
+    const Camera camera{quadCameraMount(45),{[](double,double) { return roomFloor; }}};
     for (Vec3 p : {start,corner}) {
         body.position = p;
         for (int i = 0; i < 4; ++i) {
@@ -37,9 +40,9 @@ static Navigation mapCorner(double width) {
 }
 
 static void clearance() {
-    Navigation empty;
+    Navigation empty(indoorSurfaces);
     assert(empty.clear(surveyMin,surveyMax));
-    empty.observe(start,roomLens(45).rotation,robots::RgbFrame{});
+    empty.observe(start,quadCameraMount(45).rotation,RgbFrame{});
     assert(!empty.clear(start,corner) && empty.routes(start).empty());
 
     const auto nav = mapCorner(2.2);
@@ -66,8 +69,8 @@ static void aroundCorner() {
     assert(found);
 }
 
-static robots::RgbFrame floorImage() {
-    robots::RgbFrame image;
+static RgbFrame floorImage() {
+    RgbFrame image;
     for (std::size_t i = 0; i < image.pixels.size(); i += 3) {
         image.pixels[i] = roomFloor >> 16;
         image.pixels[i+1] = (roomFloor >> 8) & 255;
@@ -77,28 +80,28 @@ static robots::RgbFrame floorImage() {
 }
 
 static void fieldOfView() {
-    Navigation nav;
+    Navigation nav(indoorSurfaces);
     const auto image = floorImage();
-    const auto down = roomLens(90).rotation;
+    const auto down = quadCameraMount(90).rotation;
     const auto turn = sim::Quat::axisAngle({0,0,1},sim::pi/2);
     // A downward camera at 2 m sees a 3 m by 4 m floor patch.
     // Only the longer axis has room for this move plus the rotor margin.
     const auto east = start + Vec3{1.125,0,0}, north = start + Vec3{0,1.125,0};
     nav.observe(start,down,image);
     assert(nav.clear(start,north) && !nav.clear(start,east));
-    nav.observe(start,turn*down,robots::RgbFrame{});
+    nav.observe(start,turn*down,RgbFrame{});
     assert(!nav.clear(start,east));
     nav.observe(start,turn*down,image);
     assert(nav.clear(start,east) && nav.clear(start,north));
 }
 
 static void discoveryPriority() {
-    Navigation nav;
+    Navigation nav(indoorSurfaces);
     const Viewpoint origin{{0,10,roomHeight},0};
     const auto image = floorImage();
-    const robots::CameraMount lens{{},sim::Quat::axisAngle({0,1,0},sim::pi/2)};
+    const CameraMount lens{{},sim::Quat::axisAngle({0,1,0},sim::pi/2)};
     for (int i = 0; i < 4; ++i)
-        nav.observe(origin.position,sim::Quat::axisAngle({0,0,1},i*sim::pi/2)*roomLens(68).rotation,image);
+        nav.observe(origin.position,sim::Quat::axisAngle({0,0,1},i*sim::pi/2)*quadCameraMount(68).rotation,image);
     Discovery discovery;
     // The same map has openings in both directions. Change only which
     // patch of the floor yielded new observations on the last look.
@@ -117,15 +120,15 @@ static void discoveryPriority() {
 // Give the planner only camera frames and poses from a baseline lap and from the
 // legs it selects. With equal RGB scores it should explore new openings.
 static void explore(unsigned seed) {
-    Room room;
-    room.seed = seed;
+    auto map = IndoorSource{seed}();
+    const auto& indoor = map.indoor;
     sim::World world;
-    const auto indoor = makeIndoor(room,world.obstacles);
+    world.obstacles = std::move(map.obstacles);
     auto& quad = world.bodies.emplace_back();
-    Navigation nav;
+    Navigation nav(indoorSurfaces);
     Discovery discovery;
-    const auto lens = roomLens(45);
-    const auto camera = roomCamera(lens,seed,indoor);
+    const auto lens = quadCameraMount(45);
+    const Camera camera{lens,map.appearance};
     auto observe = [&](Vec3 p, double yaw) {
         quad.position = p+roomPad;
         quad.orientation = sim::Quat::axisAngle({0,0,1},yaw);

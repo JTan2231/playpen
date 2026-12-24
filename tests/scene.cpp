@@ -1,11 +1,13 @@
+#include "../demo/routes.hpp"
 #include "../demo/render.hpp"
 #include <cassert>
 #include <cstdio>
 
 static void sensorFeedback() {
     using namespace demo;
+    using namespace robots;
     Scene reference;
-    assert(reference.rover.sensors.latest(imu).tick == 0);
+    assert(reference.rover->sensors.latest(imu).tick == 0);
     assert(reference.quad.sensors.latest(camera).tick == 0);
     while (reference.ticks < 2*Scene::hz) reference.step();
 
@@ -17,25 +19,70 @@ static void sensorFeedback() {
     const int lastFrame = reference.ticks;
     const int nextFrame = lastFrame + Scene::hz/15;
     while (shifted.ticks < nextFrame) {
-        assert(shifted.rover.sensors.latest(camera).tick == lastFrame);
+        assert(shifted.rover->sensors.latest(camera).tick == lastFrame);
         assert(shifted.quad.sensors.latest(camera).tick == lastFrame);
         reference.step();
         shifted.step();
-        assert(shifted.rover.sensors.latest(imu).tick == shifted.ticks);
+        assert(shifted.rover->sensors.latest(imu).tick == shifted.ticks);
         assert(shifted.quad.sensors.latest(imu).tick == shifted.ticks);
-        assert(std::abs(shifted.rover.wheels[0].steer - reference.rover.wheels[0].steer) < 1e-9);
-        assert(std::abs(shifted.quad.speed[0] - reference.quad.speed[0]) < 1e-9);
+        assert(std::abs(shifted.rover->outputs.wheels[0].steer - reference.rover->outputs.wheels[0].steer) < 1e-9);
+        assert(std::abs(shifted.quad.outputs.speed[0] - reference.quad.outputs.speed[0]) < 1e-9);
     }
     // The next commands should now respond to the new views.
-    assert(shifted.rover.sensors.latest(camera).tick == nextFrame);
+    assert(shifted.rover->sensors.latest(camera).tick == nextFrame);
     assert(shifted.quad.sensors.latest(camera).tick == nextFrame);
     shifted.step();
     reference.step();
-    assert(shifted.rover.wheels[0].steer < reference.rover.wheels[0].steer - 0.01);
-    assert(std::abs(shifted.quad.speed[0] - reference.quad.speed[0]) > 0.01);
+    assert(shifted.rover->outputs.wheels[0].steer < reference.rover->outputs.wheels[0].steer - 0.01);
+    assert(std::abs(shifted.quad.outputs.speed[0] - reference.quad.outputs.speed[0]) > 0.01);
+}
+
+static void mapSources() {
+    using namespace demo;
+    // Substitute a fixed map, then remove the rover without changing the
+    // map. Both cameras and the overview should see the same floor paint.
+    int builds = 0;
+    auto setup = setupFor();
+    setup.map = [&builds] {
+        ++builds;
+        Map map;
+        map.obstacles.push_back({{0,0,-0.1},{4,3,0.1}});
+        map.appearance.floorPaint = [](double,double) { return 0x123456u; };
+        return map;
+    };
+    Scene first(setup);
+    setup.rover.reset();
+    Scene second(setup);
+    assert(builds == 2 && !second.hasRover() && !second.quad.nodes.network);
+    assert(first.rover->sensors.latest(robots::camera).value.pixel(320,240) == 0x123456);
+    assert(first.quad.sensors.latest(robots::camera).value.pixel(320,240) == 0x123456);
+    first.world.obstacles.clear();
+    assert(second.world.obstacles.size() == 1);
+    Renderer display(second);
+    const auto* frame = display.frame(second);
+    assert(std::count(frame,frame+width*height,0x123456u) > 10000);
+
+    setup.map = [] { return Map{}; };
+    Scene empty(setup);
+    Renderer sky(empty);
+    assert(sky.frame(empty));
+    assert(empty.quad.sensors.latest(robots::camera).value.pixel(320,240) == 0x24354a);
+
+    // Reuse the exact same robot factory on a generated map and start
+    // in the hallway. Only a visit to the launch room should add a space.
+    setup.map = IndoorSource{17,5};
+    setup.quad.position = {0,0,robots::roomHeight};
+    Scene generated(setup);
+    assert(generated.indoor.spaces.size() == 5 && generated.spacesVisited() == 1);
+    generated.step();
+    assert(generated.spacesVisited() == 1);
+    generated.world.bodies.front().position = roomPad + setup.quad.position;
+    generated.step();
+    assert(generated.spacesVisited() == 2);
 }
 
 int main() {
+    mapSources();
     sensorFeedback();
     demo::Scene scene;
     demo::Renderer display(scene);

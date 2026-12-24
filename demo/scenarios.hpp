@@ -1,54 +1,22 @@
 #pragma once
 
-#include "../robots/vehicles.hpp"
-#include <algorithm>
-#include <cstdint>
+#include "maps.hpp"
+#include "../robots/robot.hpp"
 #include <cstring>
 #include <optional>
 
 namespace demo {
 
-inline constexpr int tickRate = 240;
-inline constexpr int framePeriod = tickRate / 15;
-constexpr int ticksAt(int ms) { return (ms * tickRate + 500) / 1000; }
-
-enum class SensorFault { none, noise, spikes, bias, offline };
-
-struct WifiSettings {
-    unsigned quadNetwork = 1, hostNetwork = 1; // Zero disconnects an endpoint.
-    bool publishCamera = true, publishImu = true;
-    int mbps = 150; // Effective payload rate.
-
-    bool connected() const { return quadNetwork && quadNetwork == hostNetwork; }
-};
-
-struct NetworkStats {
-    int camera = 0, imu = 0, dropped = 0, feedback = 0;
-    int discovery = 0; // Host telemetry only, never part of the reply.
-    double lastGain = -1; // Relative to the first orbit, when available.
-};
-
-inline constexpr double defaultMinGain = 0.05;
-
-// Zero leaves a stream clean. Levels 1–100 scale linearly, with 50
-// matching the IMU and camera in the noisy course scenario.
-struct SensorNoise {
-    static constexpr unsigned standard = 50;
-    unsigned imu = 0, camera = 0;
-
-    bool enabled() const { return imu || camera; }
-};
+using robots::SensorFault;
+using robots::ticksAt;
 
 struct Room {
-    std::uint32_t seed = 1;
+    IndoorSource map{};
     double cameraAngle = 45; // Degrees down from body forward.
-    WifiSettings wifi{};
+    robots::WifiSettings wifi{};
     bool guided = false;
-    double minGain = defaultMinGain;
-    unsigned spaces = 0; // Zero draws a random total, including the two rooms and connecting hall.
-    SensorNoise noise{};
-    static constexpr unsigned minSpaces = 3, maxSpaces = 12;
-    static constexpr double maxSpaceSide = 8; // Metres along either floor axis.
+    double minGain = robots::defaultMinGain;
+    robots::SensorNoise noise{};
 };
 
 // Both robots use FL, FR, RL, RR motor order. Sensor faults leave the
@@ -66,16 +34,16 @@ struct Scenario {
     bool affected(int i) const { return mask & (1u << i); }
     bool active(int tick, int start) const {
         if (!hasFault() || tick < start) return false;
-        if (sensor == SensorFault::spikes) return (tick - start) % tickRate < duration;
+        if (sensor == SensorFault::spikes) return (tick - start) % robots::tickRate < duration;
         return !duration || tick < start + duration;
     }
 
-    // Scale the bounded command. A dead wheel is free to roll and a rotor
-    // spins down through the normal motor response. Never change body state.
-    void apply(robots::Motors& command, int tick, int start, double limit) const {
-        if (!mask || !active(tick, start)) return;
-        for (int i = 0; i < 4; ++i)
-            if (affected(i)) command[i] = gain * std::clamp(command[i], -limit, limit);
+    robots::MotorFault motors(int tick, int start) const {
+        return active(tick, start) ? robots::MotorFault{mask, gain} : robots::MotorFault{};
+    }
+
+    SensorFault sensors(int tick, int start) const {
+        return active(tick, start) ? sensor : SensorFault::none;
     }
 };
 
@@ -97,7 +65,7 @@ inline constexpr Scenario scenarios[] = {
     {"diagonal", "FRONT LEFT / REAR RIGHT OFF", fl | rr,   0,   launch,   airborne},
     {"blackout", "ALL MOTORS OFF AT 18 S",      allMotors, 0,   crossing, crossing},
     sensorCase("noisy",   "STEADY SENSOR NOISE", SensorFault::noise),
-    sensorCase("spiky",   "SENSOR SPIKES EVERY SECOND", SensorFault::spikes, ticksAt(2000), framePeriod),
+    sensorCase("spiky",   "SENSOR SPIKES EVERY SECOND", SensorFault::spikes, ticksAt(2000), robots::framePeriod),
     sensorCase("bias",    "CONSTANT IMU BIAS", SensorFault::bias),
     sensorCase("dropout", "SENSORS OFF FOR 400 MS", SensorFault::offline, outage, ticksAt(400)),
     sensorCase("offline", "SENSORS OFFLINE", SensorFault::offline, outage),

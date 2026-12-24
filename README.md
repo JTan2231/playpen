@@ -28,6 +28,28 @@ The demo loops. Press **Q** or **Escape** in the window, or **Ctrl+C** in the te
 
 The Linux window uses a local X11 or XWayland display directly over a Unix socket. It supports little-endian hosts with a 24-bit display and 32-bit pixel storage. If the window is unavailable, the demo uses the terminal. On Unix with neither a window nor an interactive terminal, it runs headless.
 
+## Robots and demos
+
+[`robots/robot.hpp`](robots/robot.hpp) defines a robot as its node network, configured sensor streams and physical outputs. Each instance owns its state, including sensor history, noise generators and any Wi-Fi queues. The physics world owns the moving bodies.
+
+| Factory | Nodes | Outputs |
+| --- | --- | --- |
+| `makeRover` | Driver following a `DrivePlan` | Wheel torques and steering |
+| `makeQuadcopter` | Pilot following a `FlightPlan`, with an optional scan host | Four rotors |
+| `makeGuidedQuadcopter` | Pilot, onboard navigation and a scan host that sends guidance over Wi-Fi | Four rotors |
+
+Start with `roverSensors` or `quadSensors` and change the mount, sample periods, history lengths, seed or noise levels in `SensorConfig`. Both the pilot and scan host use that mount. Guided plans use launch-relative coordinates and reach the hover point `Viewpoint{}` at `orbitEnd`. The pilot inserts any survey legs there before resuming the planned descent.
+
+To run robots in your own world, add their chassis, then call `sample(world, bodyIndex, 0)` on each robot. For each tick, call `apply(world, bodyIndex)` on all robots, advance the world once by `1.0 / robots::tickRate`, then sample all robots at the new tick. Sampling also advances network deliveries. Call `finish()` on the network after the last sample to drain pending packets. [The standalone test](tests/robots.cpp) runs all three robots together without demo code.
+
+[`demo/setup.cpp`](demo/setup.cpp) pairs robot factories and starting positions with a `MapSource`. A source returns a fresh map containing obstacles, camera appearance and any indoor layout data. The built-in sources are the fixed `courseMap` and the seeded `IndoorSource`. [Routes](demo/routes.cpp) supply motion targets, and [scenarios](demo/scenarios.hpp) schedule faults. A demo can change maps while keeping the same robots and routes.
+
+```cpp
+auto setup = demo::setupFor(demo::findScenario("room"));
+setup.map = demo::IndoorSource{42, 5};
+demo::Scene scene(setup);
+```
+
 ## Indoor quadcopter circuit
 
 `./playpen --scenario room` generates **6 to 10 connected rooms and hallways in total**. Use `--spaces N` to choose an exact total from 3 to 12. Each new space can attach to either a room or a hallway. Doorways line up on both sides of a shared wall, and each space has its own ceiling.

@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../robots/camera.hpp"
+#include "camera.hpp"
 #include "navigation.hpp"
 #include <array>
 #include <set>
 #include <vector>
 
-namespace demo {
+namespace robots {
 
 // Only reconstructed surfaces have a discovery history. The camera pose
 // and every sample are expressed relative to the launch marker.
@@ -15,7 +15,7 @@ public:
     void beginView(sim::Vec3 origin, sim::Quat view);
     void observe(sim::Vec3 point, int axis, int sign);
     int score(sim::Vec3 origin, sim::Quat view) const;
-    Viewpoint nextView(Viewpoint start, const robots::CameraMount& lens,
+    Viewpoint nextView(Viewpoint start, const CameraMount& lens,
                        const Navigation& navigation = {}) const;
     int learned() const { return newSamples; }
     std::size_t total() const { return seen.size(); }
@@ -34,4 +34,4 @@ private:
     double utility(sim::Vec3 origin, sim::Quat view) const;
 };
 
-} // namespace demo
+} // namespace robots

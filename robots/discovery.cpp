@@ -3,14 +3,14 @@
 #include <cmath>
 #include <limits>
 
-namespace demo {
+namespace robots {
 
 using namespace sim;
 
 bool Discovery::Surface::visible(Vec3 origin, Quat view) const {
     if (sign*(origin[axis]-point[axis]) <= 0) return false;
     const Vec3 p = view.inverseRotate(point-origin);
-    constexpr double aspect = double(robots::RgbFrame::height)/robots::RgbFrame::width;
+    constexpr double aspect = double(RgbFrame::height)/RgbFrame::width;
     return p.x > 0 && std::abs(p.y) <= p.x && std::abs(p.z) <= aspect*p.x;
 }
 
@@ -59,13 +59,12 @@ double Discovery::utility(Vec3 origin, Quat view) const {
     return gain + (gain+1)*distance/(1+distance);
 }
 
-Viewpoint Discovery::nextView(Viewpoint start, const robots::CameraMount& lens,
+Viewpoint Discovery::nextView(Viewpoint start, const CameraMount& lens,
                                const Navigation& navigation) const {
     Viewpoint best = start;
     double highest = -1;
     // For shallow mounts keep some distance from the ceiling for stereo.
-    using robots::RgbFrame;
-    const auto ray = robots::Camera::ray(RgbFrame::width/2,RgbFrame::height/6);
+    const auto ray = Camera::ray(RgbFrame::width/2,RgbFrame::height/6);
     const double climb = lens.rotation.rotate(ray).z > 0 ? 0.6 : 1.0;
 
     auto consider = [&](Vec3 p, const Navigation::Route* route) {
@@ -109,4 +108,4 @@ Viewpoint Discovery::nextView(Viewpoint start, const robots::CameraMount& lens,
     return best;
 }
 
-} // namespace demo
+} // namespace robots

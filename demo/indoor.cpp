@@ -8,11 +8,12 @@ namespace {
 using sim::Box;
 using sim::Vec3;
 
-void floorPlan(IndoorLayout& layout, const Room& room, std::mt19937& rng) {
+void floorPlan(IndoorLayout& layout, const IndoorSource& source, std::mt19937& rng) {
     // Consume the same draw when replaying with an explicit space count.
     const unsigned randomCount = 6 + rng()%5;
-    const unsigned count = room.spaces ? std::clamp(room.spaces,Room::minSpaces,Room::maxSpaces)
-                                       : randomCount;
+    const unsigned count = source.spaces
+        ? std::clamp(source.spaces,IndoorSource::minSpaces,IndoorSource::maxSpaces) : randomCount;
+    constexpr double maxSide = IndoorSource::maxSpaceSide;
     // Quarter-metre steps keep adjoining faces exactly coincident.
     auto size = [&](double lo, double hi) { return lo + 0.25*(rng() % (1 + int(4*(hi-lo)))); };
     auto& spaces = layout.spaces;
@@ -21,7 +22,7 @@ void floorPlan(IndoorLayout& layout, const Room& room, std::mt19937& rng) {
     // hallway without knowing this seed or the positions of the walls.
     const Vec3 hall = 0.5*Vec3{size(5,6.5),size(4.25,4.5),size(3.5,4)};
     auto endRoom = [&](int sign) {
-        const Vec3 h = 0.5*Vec3{size(4.5,Room::maxSpaceSide),size(5.5,Room::maxSpaceSide),size(3.5,5)};
+        const Vec3 h = 0.5*Vec3{size(4.5,maxSide),size(5.5,maxSide),size(3.5,5)};
         return Space{{sign*(hall.x+h.x),0,h.z},h,false};
     };
     spaces = {endRoom(-1), {{0,0,hall.z},hall,true}, endRoom(1)};
@@ -33,8 +34,8 @@ void floorPlan(IndoorLayout& layout, const Room& room, std::mt19937& rng) {
     struct Side { std::size_t space; int axis, sign; };
     for (std::size_t i = spaces.size(); i < count; ++i) {
         const bool corridor = i == 3 || (i+1 < count && rng()%2);
-        const Vec3 half = corridor ? 0.5*Vec3{size(4,Room::maxSpaceSide),size(2,3),size(2.75,3.5)}
-                                   : 0.5*Vec3{size(4.5,Room::maxSpaceSide),size(4.5,Room::maxSpaceSide),size(3,5)};
+        const Vec3 half = corridor ? 0.5*Vec3{size(4,maxSide),size(2,3),size(2.75,3.5)}
+                                   : 0.5*Vec3{size(4.5,maxSide),size(4.5,maxSide),size(3,5)};
         std::vector<Side> sides;
         for (std::size_t j = 0; j < i; ++j)
             for (int axis : {0,1})
@@ -139,10 +140,11 @@ void furnish(const IndoorLayout& layout, std::vector<Box>& map, std::mt19937& rn
 
 } // namespace
 
-IndoorLayout makeIndoor(const Room& room, std::vector<sim::Box>& obstacles) {
-    std::mt19937 rng(room.seed);
+IndoorLayout makeIndoor(const IndoorSource& source, std::vector<sim::Box>& obstacles) {
+    std::mt19937 rng(source.seed);
     IndoorLayout layout;
-    floorPlan(layout,room,rng);
+    layout.seed = source.seed;
+    floorPlan(layout,source,rng);
     obstacles.clear();
     enclose(layout,obstacles);
     furnish(layout,obstacles,rng);

@@ -4,13 +4,14 @@
 #include <cstdio>
 
 using namespace demo;
+using namespace robots;
 
 static void advanceTo(Scene& s, int tick) {
     while (s.ticks < tick) s.step();
 }
 
 static const robots::Streams& feeds(const Scene& s, std::size_t body) {
-    return body == 0 ? s.rover.sensors : s.quad.sensors;
+    return body == 0 ? s.rover->sensors : s.quad.sensors;
 }
 
 // Once the robots react, compare with ideal sensors on their actual trajectories.
@@ -40,8 +41,8 @@ static void measurements(const char* id, SensorFault fault) {
             previousError[body] = {accel, gyro};
             assert(sensors.latest(camera).tick == tick - tick%framePeriod);
             if (tick%framePeriod == 0) {
-                const robots::Camera lens{body ? quadLens : roverLens, paint,
-                    [](std::size_t i) { return i == 0 ? orange : teal; }};
+                const robots::Camera lens{body ? quadLens : roverLens, {paint,
+                    [](std::size_t i) { return i == 0 ? orange : teal; }}};
                 const auto original = lens(in);
                 const auto& image = sensors.latest(camera).value;
                 int changed = 0;
@@ -68,12 +69,12 @@ static void feedback() {
         assert(length(a.latest(imu).value.angularRate - b.latest(imu).value.angularRate) == 0);
     }
     // The first bad sample only affects commands on the following step.
-    assert(spiky.quad.speed == healthy.quad.speed);
-    assert(spiky.rover.wheels[0].steer == healthy.rover.wheels[0].steer);
+    assert(spiky.quad.outputs.speed == healthy.quad.outputs.speed);
+    assert(spiky.rover->outputs.wheels[0].steer == healthy.rover->outputs.wheels[0].steer);
     healthy.step();
     spiky.step();
-    assert(spiky.quad.speed != healthy.quad.speed);
-    assert(spiky.rover.wheels[0].steer != healthy.rover.wheels[0].steer);
+    assert(spiky.quad.outputs.speed != healthy.quad.outputs.speed);
+    assert(spiky.rover->outputs.wheels[0].steer != healthy.rover->outputs.wheels[0].steer);
 }
 
 static void roomNoise() {
@@ -131,7 +132,7 @@ static void outages() {
     constexpr auto immediate = sensorCase("startup", "STARTUP", SensorFault::offline);
     Scene startup(&immediate);
     advanceTo(startup, framePeriod);
-    assert(startup.rover.sensors.latest(imu).tick == 0);
+    assert(startup.rover->sensors.latest(imu).tick == 0);
     assert(startup.quad.sensors.latest(camera).tick == 0);
 
     Scene dropout(findScenario("dropout")), offline(findScenario("offline"));
@@ -141,14 +142,14 @@ static void outages() {
         for (int tick = start; tick <= end + framePeriod; ++tick) {
             s->step();
             const int last = s == &offline || tick < end ? start - 1 : tick;
-            for (const auto* sensors : {&s->rover.sensors, &s->quad.sensors}) {
+            for (const auto* sensors : {&s->rover->sensors, &s->quad.sensors}) {
                 assert(sensors->latest(imu).tick == last);
                 assert(sensors->latest(camera).tick == last - last%framePeriod);
             }
         }
     }
     advanceTo(offline, Scene::duration*Scene::hz);
-    assert(offline.rover.sensors.latest(imu).tick == start - 1);
+    assert(offline.rover->sensors.latest(imu).tick == start - 1);
     assert(offline.quad.sensors.latest(camera).tick == start - framePeriod);
 }
 

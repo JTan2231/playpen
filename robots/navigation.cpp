@@ -2,15 +2,15 @@
 #include <algorithm>
 #include <cmath>
 
-namespace demo {
+namespace robots {
 namespace {
 
 using sim::Vec3;
 
 constexpr double cell = 0.125;
 constexpr int margin = 5; // 0.625 m for the 0.52 m rotor footprint and tracking error.
-// Even end-to-end, the longest possible layout fits regardless of flight time.
-constexpr double reach = Room::maxSpaces * Room::maxSpaceSide;
+// The grid spans 96 metres in each direction from launch.
+constexpr double reach = 96;
 constexpr int extent = int(8/cell); // Limit floor projection at grazing angles.
 constexpr int nearby = int(2.5/cell);
 constexpr int radius = int(reach/cell)+extent+margin+2;
@@ -26,18 +26,19 @@ Vec3 position(int i) {
 
 } // namespace
 
-void Navigation::observe(Vec3 origin, sim::Quat view, const robots::RgbFrame& image) {
+void Navigation::observe(Vec3 origin, sim::Quat view, const RgbFrame& image) {
+    if (surfaces.floor.empty() && surfaces.low.empty()) return;
     if (origin.z < roomHeight-0.2 || origin.z > surveyMax.z+0.2 ||
         std::abs(origin.x) > reach || std::abs(origin.y) > reach) return;
     const int root = index(origin);
-    const auto top = view.inverseRotate({0,0,maxCartonHeight});
+    const auto top = view.inverseRotate({0,0,surfaces.maxHeight});
     const auto dx = view.inverseRotate({cell,0,0});
     const auto dy = view.inverseRotate({0,cell,0});
     Vec3 floor = position(root);
     floor.z = 0;
     const auto base = view.inverseRotate(floor-origin);
-    constexpr double focal = robots::RgbFrame::width*0.5;
-    constexpr double aspect = double(robots::RgbFrame::height)/robots::RgbFrame::width;
+    constexpr double focal = RgbFrame::width*0.5;
+    constexpr double aspect = double(RgbFrame::height)/RgbFrame::width;
 
     auto sample = [&](Vec3 p) -> std::uint32_t {
         if (p.x <= 0 || std::abs(p.y) >= p.x || std::abs(p.z) >= aspect*p.x) return 0;
@@ -46,19 +47,16 @@ void Navigation::observe(Vec3 origin, sim::Quat view, const robots::RgbFrame& im
         if (u < 0 || v < 0 || u >= image.width || v >= image.height) return 0;
         return image.pixel(u,v);
     };
-    auto floorPixel = [](std::uint32_t c) {
-        return c == roomFloor || c == hallFloor || c == roomSeam || c == hallSeam;
+    auto matches = [](const auto& colors, std::uint32_t pixel) {
+        return std::find(colors.begin(), colors.end(), pixel) != colors.end();
     };
-    auto lowSurface = [&](std::uint32_t c) {
-        if (floorPixel(c)) return true;
-        for (const auto& box : cartonColors)
-            if (box[2] == c) return true;
-        return false;
+    auto lowSurface = [&](std::uint32_t pixel) {
+        return matches(surfaces.floor,pixel) || matches(surfaces.low,pixel);
     };
 
     // Project each cell into the image at floor level and at the maximum
-    // carton height. A ray seeing floor at the first projection, or floor
-    // or a carton lid at the second, reaches at least as far as the cell.
+    // obstacle height. A ray seeing floor at the first projection, or floor
+    // or a low surface at the second, reaches at least as far as the cell.
     // A full-height wall would have blocked it. Unknown colors never clear a path.
     for (int y = -extent; y <= extent; ++y) {
         Vec3 p = base + y*dy - extent*dx;
@@ -67,7 +65,7 @@ void Navigation::observe(Vec3 origin, sim::Quat view, const robots::RgbFrame& im
             const Vec3 target = position(i);
             if (std::abs(target.x) > reach || std::abs(target.y) > reach) continue;
             const auto color = sample(p);
-            if (!floorPixel(color) && !lowSurface(sample(p+top))) {
+            if (!matches(surfaces.floor,color) && !lowSurface(sample(p+top))) {
                 // Avoid repeatedly targeting nearby occlusions. A clearer
                 // view from another angle can still reveal a passage.
                 if (!cells.empty() && x*x+y*y <= nearby*nearby && cells[i] == unknown &&
@@ -176,4 +174,4 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
     return result;
 }
 
-} // namespace demo
+} // namespace robots

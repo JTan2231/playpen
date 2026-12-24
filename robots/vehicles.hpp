@@ -1,6 +1,6 @@
 #pragma once
 
-#include "streams.hpp"
+#include "../physics/body.hpp"
 #include <array>
 #include <vector>
 
@@ -20,7 +20,6 @@ struct Rover {
         double speed = 0, angle = 0, steer = 0, extension = travel;
     };
     std::array<Wheel, 4> wheels;
-    Streams sensors;
 
     static Body chassis(Vec3 start);
     static Vec3 mount(int i);
@@ -33,7 +32,6 @@ struct Quadcopter {
     static constexpr double arm = 0.24, propRadius = 0.18, maxSpeed = 830;
     static constexpr double thrustCoeff = 1.4e-5, reactionArm = 0.018;
     Motors speed{}, angle{};
-    Streams sensors;
 
     static Body chassis(Vec3 start);
     static Vec3 mount(int i);

@@ -1,29 +1,19 @@
 #include "control.hpp"
 #include <algorithm>
 
-namespace demo {
+namespace robots {
 
 using namespace sim;
-using namespace robots;
 
 constexpr Vec3 gravity{0,0,-9.81};
 
-Vec3 course(double distance) {
-    double s = std::fmod(distance, lap);
-    const double sign = s < lap/2 ? 1 : -1;
-    if (sign < 0) s -= lap/2;
-    if (s < straight) return sign * Vec3{s - straight/2, -bend, 0};
-    const double a = (s - straight) / bend;
-    return sign * Vec3{straight/2 + bend*std::sin(a), -bend*std::cos(a), 0};
+Vec3 DrivePlan::tangent(double distance) const {
+    return normalized(path(distance + 0.001) - path(distance));
 }
 
-static Vec3 tangentAt(double distance) {
-    return normalized(course(distance + 0.001) - course(distance));
-}
-
-double courseProgress(double distance, Vec3 rear) {
+double DrivePlan::progress(double distance, Vec3 rear) const {
     const double s = distance + startLine;
-    return std::max(0.0, distance + dot(rear - course(s), tangentAt(s)));
+    return std::max(0.0, distance + dot(rear - path(s), tangent(s)));
 }
 
 void Estimate::update(const Sample<ImuReading>& sample) {
@@ -43,7 +33,8 @@ void Estimate::update(const Sample<ImuReading>& sample) {
 // Both the dashed lane and the pad marks lie at a known radius from a line
 // segment (a single point for the pad). Only correct across the marking.
 static void align(Estimate& state, const Sample<RgbFrame>& frame, const CameraMount& lens,
-                  std::uint32_t color, Vec3 center, double radius, double halfLength) {
+                  const Marking& marking) {
+    const auto& [color, center, radius, halfLength] = marking;
     if (frame.tick <= state.frameTick) return;
     state.frameTick = frame.tick;
     const Vec3 origin = state.position + state.orientation.rotate(lens.offset);
@@ -68,20 +59,23 @@ static void align(Estimate& state, const Sample<RgbFrame>& frame, const CameraMo
     if (count >= 4) state.position += (0.25/count)*correction;
 }
 
+void Driver::observe(int, const Sensors& sensors) {
+    state.update(sensors.latest(imu));
+    align(state, sensors.latest(camera), sensors.config().lens, plan.lane);
+}
+
 // Pure pursuit towards a point ahead of the estimated rear axle.
-DriveCommand Driver::drive(const Streams& sensors) {
+DriveCommand Driver::command(const Sensors& sensors) {
     const auto& reading = sensors.latest(imu);
-    state.update(reading);
-    align(state, sensors.latest(camera), roverLens, centerDash, {}, bend, straight/2);
     const Vec3 rear = state.position + state.orientation.rotate({-Rover::axle,0,0});
-    distance = courseProgress(distance, rear);
-    const Vec3 tangent = tangentAt(distance + startLine);
-    const Vec3 goal = state.orientation.inverseRotate(course(distance + startLine + 0.90) - rear);
+    distance = plan.progress(distance, rear);
+    const Vec3 tangent = plan.tangent(distance + plan.startLine);
+    const Vec3 goal = state.orientation.inverseRotate(plan.path(distance + plan.startLine + 0.90) - rear);
     const double curvature = 2*goal.y / std::max(0.01, goal.x*goal.x + goal.y*goal.y);
     const double steer = std::atan(2*Rover::axle*curvature);
-    const double cruise = std::clamp(1.6*(2*lap - distance) - 0.68*dot(tangent, state.velocity), -0.5, 2.5);
+    const double cruise = std::clamp(1.6*(plan.distance - distance) - 0.68*dot(tangent, state.velocity), -0.5, 2.5);
     Motors torque{};
-    if (state.tick < launch) return {torque, steer};
+    if (state.tick < plan.launchTick) return {torque, steer};
     // Without wheel encoders, project each estimated contact velocity onto
     // its rolling direction. This assumes little longitudinal tire slip.
     const Vec3 velocity = state.orientation.inverseRotate(state.velocity);
@@ -95,12 +89,8 @@ DriveCommand Driver::drive(const Streams& sensors) {
     return {torque, steer};
 }
 
-constexpr double takeoff = 0.4, shutdown = 22.8;
-struct Waypoint { double t; Vec3 p; double yaw; };
-struct Target { Vec3 position, velocity, acceleration; double yaw, yawRate; };
-
 // Stop at each waypoint with zero reference velocity and acceleration.
-static Target transit(double t, const Waypoint& a, const Waypoint& z) {
+Target transit(double t, const Waypoint& a, const Waypoint& z) {
     const double span = z.t - a.t;
     const double u = (t - a.t) / span;
     const double f = u*u*u*(10 + u*(-15 + 6*u));
@@ -110,48 +100,9 @@ static Target transit(double t, const Waypoint& a, const Waypoint& z) {
     return {a.p + f*step, df*step, ddf*step, a.yaw + f*(z.yaw - a.yaw), df*(z.yaw - a.yaw)};
 }
 
-static Target roomCircuit(double t) {
-    constexpr Waypoint start{double(orbitStart)/tickRate, {0, 0, roomHeight}, 0};
-    constexpr Waypoint end{double(orbitEnd)/tickRate, start.p, 2*pi};
-    if (t <= start.t) return transit(t, {takeoff, localStart, 0}, start);
-    if (t >= end.t) return transit(t, end, {shutdown, {0, 0, 0.085}, 2*pi});
-
-    // Integrate a smooth ramp up to cruising angular speed. Mirror it at
-    // the end so the ellipse closes over the launch pad at rest.
-    constexpr double ramp = 1.8, cruise = 2*pi / (end.t - start.t - ramp);
-    const double elapsed = std::min(t - start.t, end.t - t);
-    const double sign = t - start.t < end.t - t ? 1 : -1;
-    const double u = std::min(elapsed/ramp, 1.0);
-    const double w = cruise*u*u*(3-2*u);
-    const double alpha = sign*cruise*6*u*(1-u)/ramp;
-    const double angle = sign*cruise*(elapsed < ramp ? ramp*u*u*u*(1-0.5*u) : elapsed - ramp/2);
-    const double c = std::cos(angle), s = std::sin(angle);
-    const Vec3 radial{-roomRadiusX*c, -roomRadiusY*s, 0};
-    const Vec3 tangent{roomRadiusX*s, -roomRadiusY*c, 0};
-    // The orbit center is one X radius ahead of the launch marker.
-    return {{roomRadiusX + radial.x, radial.y, start.p.z}, w*tangent, alpha*tangent - w*w*radial,
-            std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
-}
-
-static Target courseFlight(double t) {
-    constexpr Waypoint path[] = {
-        {takeoff, quadStart, 0},
-        {3.2,  {pad.x, 0, 1.65}, 0},
-        {7.2,  {1.9, -1.3, 1.45}, 0.45},
-        {10.4, {3.5, 0.6, 1.8}, 1.5},
-        {14.5, {-0.1, 0.8, 1.55}, 3.0},
-        {18.0, {-3.4, -1.15, 1.3}, 4.0},
-        {20.4, {pad.x, 0, 1.1}, 5.4},
-        {shutdown, {pad.x, 0, 0.085}, 2*pi}
-    };
-    int i = 1;
-    while (path[i].t < t) ++i;
-    return transit(t, path[i-1], path[i]);
-}
-
 // Skip back to the earliest reachable stop. The preceding leg has already
 // been checked and flown, so it remains a fallback even without the host.
-void Pilot::planReturn() {
+void Pilot::planReturn(int cameraPeriod) {
     returnStart = state.tick;
     from.yaw = std::remainder(from.yaw,2*pi);
     home.push_back({returnStart,from});
@@ -163,19 +114,20 @@ void Pilot::planReturn() {
         // Outside the central lane, keep the survey speed and acceleration
         // limits even on long shortcuts. Finish on a camera exposure tick.
         const double distance = length(trail[next]-p);
-        const int frames = int(std::ceil(distance*legTicks/(maxStep*framePeriod)));
-        int span = std::max(legTicks,frames*framePeriod);
+        int span = std::max(legTicks,int(std::ceil(distance*legTicks/maxStep)));
         if (!next) span = inSurvey(p) ? returnTicks : std::max(returnTicks,span);
-        home.push_back({home.back().tick+span,{trail[next],next ? from.yaw : 0}});
+        const int arrival = home.back().tick + span;
+        const int exposure = ((arrival+cameraPeriod-1)/cameraPeriod)*cameraPeriod;
+        home.push_back({exposure,{trail[next],next ? from.yaw : 0}});
         i = next;
     }
 }
 
 // A new leg starts at rest. Commit to one destination until the next
 // boundary, so late packets cannot redirect a turn or interrupt landing.
-void Pilot::nextLeg(const std::optional<ScanHint>& hint) {
+void Pilot::nextLeg(int boundary, int cameraPeriod, const std::optional<ScanHint>& hint) {
     const bool fresh = hint && hint->tick <= state.tick && state.tick-hint->tick < hintLifetime;
-    const bool end = state.tick == descentTick();
+    const bool end = boundary == descentTick();
     from = to;
     if (fresh && (end ? hint->action == ScanAction::extend
                       : hint->action == ScanAction::survey)) {
@@ -199,25 +151,29 @@ void Pilot::nextLeg(const std::optional<ScanHint>& hint) {
     // Missing guidance also ends the search. The baseline already ends
     // over the pad. From anywhere else, return at altitude before descent.
     landingCommand = fresh && hint->action == ScanAction::land;
-    if (!trail.empty()) planReturn();
+    if (!trail.empty()) planReturn(cameraPeriod);
 }
 
 Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& image,
-                  const std::optional<ScanHint>& hint) {
+                  const SensorConfig& sensors, const std::optional<ScanHint>& hint) {
+    const auto& lens = sensors.lens;
     const int previousTick = state.tick;
     state.update(reading);
     const bool fresh = image.tick == state.tick && image.tick > state.frameTick;
-    align(state, image, lens, padMark, room ? Vec3{} : pad, markRadius, 0);
-    if (room && fresh)
+    align(state, image, lens, plan.pad);
+    if (guided && fresh)
         navigation.observe(state.position + state.orientation.rotate(lens.offset),
                            state.orientation*lens.rotation,image.value);
-    if (room && previousTick < state.tick && returnStart < 0 &&
-        state.tick >= orbitEnd && state.tick <= descentTick() &&
-        (state.tick-orbitEnd)%legTicks == 0)
-        nextLeg(hint);
+    if (guided && returnStart < 0 && state.tick >= orbitEnd) {
+        // An IMU period need not divide the leg length. Decide exactly once
+        // on the first reading that reaches or crosses the boundary.
+        const int boundary = state.tick - (state.tick-orbitEnd)%legTicks;
+        if (previousTick < boundary && boundary <= descentTick())
+            nextLeg(boundary, sensors.cameraPeriod, hint);
+    }
 
     Target aim;
-    if (room && state.tick >= orbitEnd && state.tick < descentTick()) {
+    if (guided && state.tick >= orbitEnd && state.tick < descentTick()) {
         int span = legTicks, elapsed = (state.tick-orbitEnd)%legTicks;
         if (returnStart >= 0) {
             const auto next = std::find_if(home.begin(),home.end(),[&](const Stop& s) {
@@ -234,8 +190,9 @@ Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& ima
     } else {
         const int delay = state.tick < orbitEnd ? 0 : descentTick()-orbitEnd;
         const double t = double(state.tick-delay)/tickRate;
-        if (t < takeoff || t >= shutdown) return {};
-        aim = room ? roomCircuit(t) : courseFlight(t);
+        const auto target = plan.trajectory(t);
+        if (!target) return {};
+        aim = *target;
     }
     const Vec3 demand = aim.acceleration + 4.0*(aim.position - state.position)
                         + 3.1*(aim.velocity - state.velocity) - gravity;
@@ -260,4 +217,4 @@ Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& ima
     return command;
 }
 
-} // namespace demo
+} // namespace robots

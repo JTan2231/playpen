@@ -1,11 +1,14 @@
 #pragma once
 
-#include "splat.hpp"
+#include "../robots/splat.hpp"
+#include "color.hpp"
 #include "window.hpp"
 #include <optional>
 #include <vector>
 
 namespace demo {
+
+using robots::Gaussian;
 
 class SplatViewer {
 public:

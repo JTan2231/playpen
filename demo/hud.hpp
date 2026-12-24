@@ -1,6 +1,7 @@
 #pragma once
 
 #include "raster.hpp"
+#include "scene.hpp"
 #include "paint.hpp"
 #include <cstdio>
 #include <string>
@@ -41,7 +42,7 @@ inline void preview(Color* image, const robots::RgbFrame& view, int x, int y, in
     }
 }
 
-inline std::string noiseLevels(const SensorNoise& noise) {
+inline std::string noiseLevels(const robots::SensorNoise& noise) {
     std::string levels;
     if (noise.imu) levels = "IMU " + std::to_string(noise.imu);
     if (noise.imu && noise.camera) levels += "  ";
@@ -56,6 +57,7 @@ struct SurveyPhase {
 };
 
 inline SurveyPhase surveyPhase(const Scene& scene) {
+    using namespace robots;
     if (scene.ticks < orbitStart) return {"TAKEOFF",double(scene.ticks)/orbitStart};
     constexpr int descent = Scene::duration*Scene::hz - orbitEnd;
     const int remaining = scene.endTick() - scene.ticks;
@@ -67,7 +69,8 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     return phase;
 }
 
-inline void telemetry(Color* image, const Scene& scene, const NetworkStats* network) {
+inline void telemetry(Color* image, const Scene& scene) {
+    using namespace robots;
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
     auto rect = [&](int x, int y, int w, int h, Color c) {
@@ -81,7 +84,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
     std::snprintf(number,sizeof number,"%d HZ",Scene::hz);
     text(image,748,25,number,muted);
     rect(840,21,1,21,rule);
-    const auto* preset = scene.scenario;
+    const auto& preset = scene.scenario;
     if (preset) {
         text(image,236,24,preset->room && preset->room->guided ? "ROOM SURVEY" : preset->title,light);
         if (preset->hasFault()) {
@@ -95,12 +98,13 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
     text(image,864,25,number,light);
     rect(864,47,130,3,rule);
     double progress = scene.time()/Scene::duration;
-    if (!scene.hasRover()) {
+    if (preset && preset->room) {
         const auto& room = *preset->room;
-        std::snprintf(number,sizeof number,"SEED %u",room.seed);
+        std::snprintf(number,sizeof number,"SEED %u",scene.indoor.seed);
         text(image,room.guided ? 400 : 420,25,number,muted);
-        if (room.noise.enabled())
-            text(image,236,48,("NOISE  " + noiseLevels(room.noise)).c_str(),amber,1);
+        const auto& noise = scene.quad.sensors.config().noise;
+        if (noise.enabled())
+            text(image,236,48,("NOISE  " + noiseLevels(noise)).c_str(),amber,1);
         if (room.guided) {
             const auto phase = surveyPhase(scene);
             text(image,604,25,phase.label,muted);
@@ -114,7 +118,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
 
     rect(0,560,width,80,0x0e1722);
     rect(0,560,width,1,rule);
-    if (!scene.hasRover()) {
+    if (preset && preset->room) {
         const auto& room = *preset->room;
         const auto& view = scene.quad.sensors.latest(camera).value;
         constexpr int x = 738, y = 202, w = 256, h = 192;
@@ -131,7 +135,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         text(image,x+160,117,number,light);
         rect(x,151,w,1,rule);
         text(image,x,y-29,"ONBOARD CAMERA",aqua);
-        std::snprintf(number,sizeof number,"%d HZ",tickRate/framePeriod);
+        std::snprintf(number,sizeof number,"%d HZ",tickRate/scene.quad.sensors.config().cameraPeriod);
         text(image,x+196,y-29,number,muted);
         rect(x-2,y-2,w+4,h+4,rule);
         preview(image,view,x,y,w,h);
@@ -139,7 +143,8 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         std::snprintf(number,sizeof number,"%4.1f DEG DOWN",room.cameraAngle);
         text(image,x+100,411,number,light);
 
-        if (network) {
+        if (scene.quad.nodes.network) {
+            const auto* network = &scene.quad.nodes.network->stats();
             const auto& wifi = room.wifi;
             if (room.guided) {
                 if (network->lastGain >= 0)
@@ -184,7 +189,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         reading(574,"TILT","%.1f DEG",scene.tiltDegrees());
         double rpm = 0;
         for (int i = 0; i < 4; ++i) {
-            const double w = scene.quad.speed[i];
+            const double w = scene.quad.outputs.speed[i];
             rpm += 0.25*w*30/sim::pi;
             const int h = int(w*36/robots::Quadcopter::maxSpeed);
             rect(912+23*i,582,12,36,rule);
@@ -194,7 +199,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         return;
     }
     rect(512,576,1,48,rule);
-    for (int side = 0; side < 2; ++side) {
+    for (int side = scene.hasRover() ? 0 : 1; side < 2; ++side) {
         const int x = 28 + 512*side;
         const Color accent = side ? aqua : amber;
         rect(x,584,4,32,accent);
@@ -229,7 +234,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         text(image,x+165,598,number,light);
         if (sensor != SensorFault::none) {
             // Show the same measurements the controller receives, even when stale.
-            const auto& feeds = side ? scene.quad.sensors : scene.rover.sensors;
+            const auto& feeds = side ? scene.quad.sensors : scene.rover->sensors;
             const double rate = sim::length(feeds.latest(imu).value.angularRate);
             std::snprintf(number,sizeof number,"%.3f",rate);
             text(image,x+291,580,"GYRO RAD/S",muted,1);
@@ -244,7 +249,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         }
         double rpm = 0;
         for (int i = 0; i < 4; ++i) {
-            const double w = side ? scene.quad.speed[i] : std::abs(scene.rover.wheels[i].speed);
+            const double w = side ? scene.quad.outputs.speed[i] : std::abs(scene.rover->outputs.wheels[i].speed);
             rpm += 0.25*w*30/sim::pi;
             const int h = int(std::min(36.0, w * (side ? 36/robots::Quadcopter::maxSpeed : 1.6)));
             if (preset) {

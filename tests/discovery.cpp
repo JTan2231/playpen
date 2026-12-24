@@ -1,9 +1,9 @@
-#include "../demo/discovery.hpp"
+#include "../robots/discovery.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 
-using demo::Discovery;
+using robots::Discovery;
 using sim::Quat;
 using sim::Vec3;
 
@@ -75,7 +75,7 @@ static void faces() {
 
 static void destinations() {
     Discovery map;
-    const demo::Viewpoint start{{3.4,0,2},0};
+    const robots::Viewpoint start{{3.4,0,2},0};
     const robots::CameraMount lens{{},Quat::axisAngle({0,1,0},sim::pi/2)};
     const Vec3 left{3.4,2,2.6}, right{3.4,-2,2.6};
     map.beginView(left,lens.rotation);

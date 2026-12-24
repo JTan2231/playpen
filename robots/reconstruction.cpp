@@ -4,11 +4,10 @@
 #include <cmath>
 #include <unordered_map>
 
-namespace demo {
+namespace robots {
 namespace {
 
 using namespace sim;
-using robots::RgbFrame;
 constexpr int w = RgbFrame::width, h = RgbFrame::height;
 constexpr double focal = w*0.5, spacing = 0.035;
 constexpr int requiredViews = 3;
@@ -23,7 +22,7 @@ Vec3 project(Vec3 p) {
 struct Rays {
     Vec3 first, right, down;
 
-    explicit Rays(Quat q) : first(q.rotate(robots::Camera::ray(0,0))/focal),
+    explicit Rays(Quat q) : first(q.rotate(Camera::ray(0,0))/focal),
                             right(q.rotate({0,-1/focal,0})), down(q.rotate({0,0,-1/focal})) {}
     Vec3 operator()(double x, double y) const { return first + x*right + y*down; }
 };
@@ -150,8 +149,8 @@ Levels consensus(Levels& samples) {
 
 } // namespace
 
-std::optional<int> RoomScan::read(const robots::Sample<robots::ImuReading>& motion,
-                                  const robots::Sample<RgbFrame>* image) {
+std::optional<int> RoomScan::read(const Sample<ImuReading>& motion,
+                                  const Sample<RgbFrame>* image) {
     pose.update(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
     const auto& frame = *image;
@@ -322,4 +321,4 @@ std::vector<Gaussian> RoomScan::splats() const {
     return result;
 }
 
-} // namespace demo
+} // namespace robots

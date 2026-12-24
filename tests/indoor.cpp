@@ -1,10 +1,11 @@
 #include "../demo/indoor.hpp"
-#include "../demo/survey.hpp"
+#include "../robots/survey.hpp"
 #include <cassert>
 #include <cstdio>
 #include <set>
 
 using namespace demo;
+using namespace robots;
 using sim::Box;
 using sim::Vec3;
 
@@ -85,13 +86,13 @@ int main() {
     std::set<int> connections;
     std::set<double> roomSizes, hallLengths, roomHeights, hallHeights;
     for (unsigned seed = 0; seed < 256; ++seed) {
-        Room room;
-        room.seed = seed;
-        if (seed % 2) room.spaces = Room::minSpaces + (seed/2)%(Room::maxSpaces-Room::minSpaces+1);
+        IndoorSource source{seed};
+        constexpr unsigned choices = IndoorSource::maxSpaces-IndoorSource::minSpaces+1;
+        if (seed % 2) source.spaces = IndoorSource::minSpaces + (seed/2)%choices;
         std::vector<Box> boxes;
-        const auto layout = makeIndoor(room,boxes);
+        const auto layout = makeIndoor(source,boxes);
         const auto& spaces = layout.spaces;
-        if (room.spaces) assert(spaces.size() == room.spaces);
+        if (source.spaces) assert(spaces.size() == source.spaces);
         else {
             assert(spaces.size() >= 6 && spaces.size() <= 10);
             counts.insert(spaces.size());
