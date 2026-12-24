@@ -9,7 +9,7 @@
 
 namespace net {
 
-// One simulated, ordered uplink. Scale the timeline by bits per second
+// One direction of an ordered link. Scale the timeline by bits per second
 // so messages can share a tick without rounding every transmission up.
 template<class Message>
 class WifiLink {

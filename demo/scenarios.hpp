@@ -23,13 +23,14 @@ struct WifiSettings {
 };
 
 struct NetworkStats {
-    int camera = 0, imu = 0, dropped = 0;
+    int camera = 0, imu = 0, dropped = 0, feedback = 0;
 };
 
 struct Room {
     std::uint32_t seed = 1;
     double cameraAngle = 45; // Degrees down from body forward.
     WifiSettings wifi{};
+    bool guided = false;
     static constexpr std::size_t firstBox = 6; // Floor, four walls, ceiling, then clutter.
 };
 

@@ -106,6 +106,10 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
             count(0,"RGB FRAMES",network->camera,wifi.publishCamera,light);
             count(94,"IMU SAMPLES",network->imu,wifi.publishImu,light);
             count(200,"RGB DROPS",network->dropped,wifi.publishCamera,network->dropped ? amber : light);
+            if (room.guided) {
+                std::snprintf(number,sizeof number,"GUIDED   %d HOST HINTS",network->feedback);
+                text(image,x,544,number,aqua,1);
+            }
         }
 
         rect(28,584,4,32,aqua);

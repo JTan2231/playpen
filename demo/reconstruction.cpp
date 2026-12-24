@@ -11,6 +11,7 @@ using namespace sim;
 using robots::RgbFrame;
 constexpr int w = RgbFrame::width, h = RgbFrame::height;
 constexpr double focal = w*0.5, spacing = 0.035;
+constexpr int requiredViews = 3;
 
 // Homogeneous pixel coordinates. Division by the forward component
 // gives top-left based coordinates, with the first pixel centered at 0.5.
@@ -228,6 +229,74 @@ void RoomScan::reconstruct() {
     }
 }
 
+// Estimate coverage without rebuilding the splats in flight. Bin a subset
+// of triangulated floor and lid points, counting each keyframe only once.
+void RoomScan::observe(const Patch& patch) {
+    if (patch.axis != 2 || patch.level >= patch.origin.z) return;
+    const Rays ray(patch.rotation);
+    for (std::size_t i = 0; i < patch.pixels.size(); i += 16) {
+        const int index = patch.pixels[i];
+        const Vec3 r = ray(index%w,index/w);
+        if (r.z > -0.12) continue;
+        const double distance = (patch.level-patch.origin.z)/r.z;
+        if (distance < 0.4 || distance > 14) continue;
+        const Vec3 point = patch.origin + distance*r;
+        const int x = nx + int(std::floor(point.x/tile)), y = ny + int(std::floor(point.y/tile));
+        if (x < 0 || x >= 2*nx || y < 0 || y >= 2*ny) continue;
+        auto& cell = coverage[y*2*nx+x];
+        if (cell.tick != patch.tick) {
+            cell.tick = patch.tick;
+            ++cell.views;
+        }
+    }
+}
+
+// A tile contributes its remaining view deficit if its center projects
+// inside the camera. Approximate the survey region by the launch plane.
+int RoomScan::gain(Vec3 origin, Quat view) const {
+    int score = 0;
+    for (int y = 0; y < 2*ny; ++y) {
+        for (int x = 0; x < 2*nx; ++x) {
+            const int missing = requiredViews - coverage[y*2*nx+x].views;
+            if (missing <= 0) continue;
+            const Vec3 point{(x-nx+0.5)*tile,(y-ny+0.5)*tile,0};
+            const Vec3 p = view.inverseRotate(point-origin);
+            if (std::abs(p.y) <= p.x && std::abs(p.z) <= (h*0.5/focal)*p.x)
+                score += missing;
+        }
+    }
+    return score;
+}
+
+ScanHint RoomScan::hint() {
+    ScanHint best{pose.frameTick,0,0};
+    if (patches.empty()) return best;
+    for (; nextPatch < patches.size(); ++nextPatch) observe(patches[nextPatch]);
+
+    // Look half a second ahead. A shallow mount needs less yaw and more
+    // clearance to keep the ceiling in view when the upper sixth of the
+    // frame points above the horizon.
+    const Vec3 ahead = pose.position + 0.5*pose.velocity;
+    const double inward = std::atan2(-ahead.y,-ahead.x);
+    const double down = -lens.rotation.rotate({1,0,0}).z;
+    const double turn = (pi/3)*down*down;
+    const bool overhead = lens.rotation.rotate(robots::Camera::ray(w/2,h/6)).z > 0;
+    const double high = overhead ? 0.6 : 1.0;
+    int most = 0;
+    for (double climb : {high/2,high}) {
+        for (double yaw : {0.0,-turn,turn}) {
+            const Quat body = Quat::axisAngle({0,0,1},inward+yaw);
+            const Vec3 origin = Vec3{ahead.x,ahead.y,roomHeight+climb} + body.rotate(lens.offset);
+            const int score = gain(origin,body*lens.rotation);
+            if (score > most) {
+                most = score;
+                best = {pose.frameTick,climb,yaw};
+            }
+        }
+    }
+    return best;
+}
+
 std::vector<Gaussian> RoomScan::splats() const {
     std::unordered_map<Color,Levels> groups;
     for (const auto& patch : patches)
@@ -277,7 +346,7 @@ std::vector<Gaussian> RoomScan::splats() const {
     std::vector<Gaussian> result;
     for (const auto& entry : cells) {
         const Cell& c = entry.second;
-        if (c.views < 3) continue;
+        if (c.views < requiredViews) continue;
         const double size = std::sqrt(c.footprint/c.views);
         const double sigma = std::clamp(0.7*size,0.82*spacing,1.5*spacing);
         const double opacity = std::min(0.95,0.5+0.1*c.views);

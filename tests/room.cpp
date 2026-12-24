@@ -1,3 +1,4 @@
+#include "../demo/completeness.hpp"
 #include "../demo/render.hpp"
 #include "../demo/paint.hpp"
 #include "../demo/network.hpp"
@@ -91,8 +92,9 @@ static void textures(Scenario preset) {
     check(0.5);
 }
 
-static void circuit(Scenario preset, double degrees) {
+static Completeness circuit(Scenario preset, double degrees) {
     preset.room->cameraAngle = degrees;
+    const bool guided = preset.room->guided;
     Scene scene(&preset);
     assert(!scene.hasRover() && scene.world.bodies.size() == 1);
     assert(length(scene.drone().position - roomStart) < 1e-9);
@@ -100,19 +102,20 @@ static void circuit(Scenario preset, double degrees) {
     const robots::Camera lens{mount, roomPaint, nullptr, roomColors, RoomTexture{preset.room->seed}};
     RoomNetwork network(*preset.room);
     network.step(scene.ticks,scene.quad.sensors);
-    double sweep = 0;
+    double sweep = 0, peak = 0, minInward = 1;
     while (scene.ticks < Scene::duration*Scene::hz) {
         const auto last = scene.drone().position;
-        scene.step();
+        scene.step(network.feedback());
         network.step(scene.ticks,scene.quad.sensors);
         const auto p = scene.drone().position;
+        peak = std::max(peak,p.z);
         // Count the actual turns about the center, independent of flight speed.
         sweep += std::atan2(cross(last,p).z, last.x*p.x + last.y*p.y);
         assert(std::abs(std::hypot(p.x/3.4,p.y/1.85) - 1) < 0.2);
         if (scene.time() >= 4 && scene.time() <= 19) {
-            assert(std::abs(p.z - 2) < 0.2);
+            assert(p.z > 1.8 && p.z < (guided ? 3.2 : 2.2));
             const auto front = scene.drone().orientation.rotate({1,0,0});
-            assert(dot(front,sim::normalized({-p.x,-p.y,0})) > 0.96);
+            minInward = std::min(minInward,dot(front,sim::normalized({-p.x,-p.y,0})));
         }
         if (scene.ticks % Scene::hz == 0) {
             const auto& frame = scene.quad.sensors.latest(camera);
@@ -120,6 +123,10 @@ static void circuit(Scenario preset, double degrees) {
             assert(frame.value.pixels == lens({scene.world,0,scene.ticks,Scene::dt}).pixels);
         }
     }
+    if (guided) {
+        assert(peak > 2.5 && peak < 3.2); // Climb without reaching the ceiling.
+        assert(minInward < 0.96);         // The pilot also followed a turn request.
+    } else assert(minInward > 0.96);
     assert(std::abs(std::abs(sweep) - 2*sim::pi) < 0.05);
     assert(length(scene.drone().position - roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
@@ -130,8 +137,10 @@ static void circuit(Scenario preset, double degrees) {
     assert(network.stats().imu == 1 + scene.ticks && !network.stats().dropped);
     const auto& scan = network.host();
     assert(scan.frames() == 1 + scene.ticks/framePeriod);
+    assert(network.stats().feedback == (guided ? scan.frames() : 0));
+    const auto model = scan.splats();
     int floor = 0, lids = 0;
-    for (const auto& g : scan.splats()) {
+    for (const auto& g : model) {
         assert(std::isfinite(length(g.center)) && length(g.normal) == 1);
         if (g.normal.z != 1) continue;
         if (std::abs(g.center.z) < 0.05) ++floor;
@@ -143,6 +152,7 @@ static void circuit(Scenario preset, double degrees) {
         }
     }
     assert(floor > 1000 && lids > 1000);
+    return measureCompleteness(scene.world.obstacles,model);
 }
 
 int main() {
@@ -152,6 +162,12 @@ int main() {
     preset.room->seed = 17;
     layout(preset);
     textures(preset);
-    for (double degrees : {0.0, 45.5, 90.0}) circuit(preset, degrees);
+    circuit(preset,0);
+    circuit(preset,90);
+    const auto baseline = circuit(preset,45.5);
+    preset.room->guided = true;
+    const auto guided = circuit(preset,45.5);
+    assert(guided.total().fraction() > baseline.total().fraction() + 0.05);
+    assert(guided.precision > 0.85);
     std::puts("Room circuit tests passed");
 }

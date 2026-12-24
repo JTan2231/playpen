@@ -1,3 +1,4 @@
+#include "completeness.hpp"
 #include "network.hpp"
 #include "render.hpp"
 #include "viewer.hpp"
@@ -14,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/ioctl.h>
@@ -68,9 +70,9 @@ struct Playback {
     std::optional<RoomNetwork> network;
     int stop;
 
-    Playback(const Scenario* preset, bool reel) : scene(preset) {
-        if (preset && preset->hasFault()) healthy.emplace();
-        if (preset && preset->room) {
+    Playback(const Scenario* preset, bool reel, bool cameraOnly = false) : scene(preset) {
+        if (!cameraOnly && preset && preset->hasFault()) healthy.emplace();
+        if (preset && preset->room && (!cameraOnly || preset->room->guided)) {
             network.emplace(*preset->room);
             network->step(scene.ticks,scene.quad.sensors);
         }
@@ -82,7 +84,7 @@ struct Playback {
 
     void advance(int ticks) {
         for (int i = 0; i < ticks; ++i) {
-            scene.step();
+            scene.step(network ? network->feedback() : std::nullopt);
             if (network) network->step(scene.ticks,scene.quad.sensors);
             if (healthy) healthy->step();
         }
@@ -98,7 +100,9 @@ struct Playback {
         const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
                             : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
                             : "NO SURFACES RECONSTRUCTED";
-        return SplatViewer(network->host().splats(),message);
+        auto model = network->host().splats();
+        const auto score = measureCompleteness(scene.world.obstacles,model);
+        return SplatViewer(std::move(model),message,score.total().fraction());
     }
 };
 
@@ -120,16 +124,25 @@ int roomReport(const Scenario* preset, bool capture = false) {
     const auto& host = run.network->host();
     const auto& wifi = room.wifi;
     const auto& stats = run.network->stats();
+    const auto model = host.splats();
+    const auto score = measureCompleteness(s.world.obstacles,model);
+    const auto total = score.total();
     std::printf("Room circuit: seed %u, %zu boxes, camera %g deg down\n"
                 "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
                 "Wi-Fi: quad network %u, host network %u, %s, %d Mbps, camera %s, IMU %s\n"
                 "Host received: %d RGB frames, %d IMU samples, %d RGB frames dropped on upload\n"
-                "Room scan: %d RGB frames, %zu Gaussians\n",
+                "Guidance: %s, %d hints received by quad\n"
+                "Room scan: %d RGB frames, %zu Gaussians\n"
+                "Completeness at 5 cm: %.2f%% (%.2f / %.2f m^2), precision %.2f%%\n"
+                "Surface coverage: floor %.2f%%, walls %.2f%%, ceiling %.2f%%, cartons %.2f%%\n",
                 room.seed, s.world.obstacles.size()-Room::firstBox, room.cameraAngle, travel, peak,
                 sim::length(s.drone().position - roomStart),wifi.quadNetwork,wifi.hostNetwork,
                 wifi.connected() ? "connected" : "offline",wifi.mbps,
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
-                stats.camera,stats.imu,stats.dropped,host.frames(),host.splats().size());
+                stats.camera,stats.imu,stats.dropped,room.guided ? "on" : "off",stats.feedback,
+                host.frames(),model.size(),100*total.fraction(),total.covered,total.area,100*score.precision,
+                100*score.floor.fraction(),100*score.walls.fraction(),100*score.ceiling.fraction(),
+                100*score.cartons.fraction());
     return 0;
 }
 
@@ -166,13 +179,13 @@ int snapshot(double time, const Scenario* preset) {
 }
 
 int cameraSnapshot(double time, const Scenario* preset, bool rover) {
-    Scene scene(preset);
+    Playback run(preset,false,true);
+    const auto& scene = run.scene;
     if (rover && !scene.hasRover()) {
         std::fprintf(stderr,"The room scenario only has a quadcopter. Use --camera quad.\n");
         return 1;
     }
-    const int tick = std::lround(time*Scene::hz);
-    while (scene.ticks < tick) scene.step();
+    run.advance(std::lround(time*Scene::hz));
     const auto& sensors = rover ? scene.rover.sensors : scene.quad.sensors;
     const auto& frame = sensors.latest(camera).value;
     std::printf("P6\n%d %d\n255\n",frame.width,frame.height);
@@ -304,6 +317,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 std::fprintf(stderr,"Expected --wifi-mbps from 1 to 10000.\n");
                 return false;
             }
+        } else if (name == "--guided") {
+            room.guided = true;
         } else if (name == "--publish") {
             const std::string_view streams = value;
             const bool both = streams == "camera,imu" || streams == "imu,camera";
@@ -326,8 +341,9 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
             std::fprintf(stderr,"Duplicate room option %s.\n",argv[1]);
             return false;
         }
-        argv += 2;
-        argc -= 2;
+        const int consumed = name == "--guided" ? 1 : 2;
+        argv += consumed;
+        argc -= consumed;
     }
     // Choose once per invocation. A loop or snapshot with the same
     // seed sees the same room, regardless of any angle override.
@@ -398,6 +414,8 @@ int main(int argc, char** argv) {
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
               "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
+              "  --guided                             Let the host suggest altitude and heading during the orbit.\n"
+              "Room --headless reports surface completeness and precision at 5 cm.\n"
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");

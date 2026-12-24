@@ -3,6 +3,7 @@
 #include "../robots/camera.hpp"
 #include "../robots/imu.hpp"
 #include "../robots/vehicles.hpp"
+#include <optional>
 
 namespace demo {
 
@@ -11,6 +12,7 @@ constexpr double bend = 2.05, straight = 4.8;
 constexpr double lap = 2*straight + 2*sim::pi*bend;
 constexpr sim::Vec3 pad{-2.35, 0, 0};
 constexpr sim::Vec3 roomPad{-3.4, 0, 0};
+constexpr double roomRadiusY = 1.85, roomHeight = 2.0;
 constexpr std::uint32_t centerDash = 0xe2eaee, padMark = 0x08dfcd;
 constexpr double markRadius = 0.69;
 sim::Vec3 course(double distance);
@@ -49,14 +51,21 @@ struct Driver {
     DriveCommand drive(const robots::Streams& sensors);
 };
 
+// Offsets from the nominal room orbit, dated by the source exposure.
+struct ScanHint {
+    int tick;
+    double climb, yaw; // metres, radians
+};
+
 struct Pilot {
     Estimate state;
     bool room;
     robots::CameraMount lens;
+    double yawOffset = 0;
 
     Pilot(bool room = false, robots::CameraMount lens = quadLens)
         : state{room ? roomStart : quadStart}, room(room), lens(lens) {}
-    robots::Motors fly(const robots::Streams& sensors);
+    robots::Motors fly(const robots::Streams& sensors, const std::optional<ScanHint>& hint = {});
 };
 
 } // namespace demo

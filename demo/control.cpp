@@ -109,7 +109,7 @@ static Target transit(double t, const Waypoint& a, const Waypoint& z) {
 }
 
 static Target roomCircuit(double t) {
-    constexpr Waypoint start{3.2, {roomPad.x, 0, 2.0}, 0};
+    constexpr Waypoint start{3.2, {roomPad.x, 0, roomHeight}, 0};
     constexpr Waypoint end{20.0, start.p, 2*pi};
     if (t <= start.t) return transit(t, {takeoff, roomStart, 0}, start);
     if (t >= end.t) return transit(t, end, {shutdown, {roomPad.x, 0, 0.085}, 2*pi});
@@ -124,8 +124,8 @@ static Target roomCircuit(double t) {
     const double alpha = sign*cruise*6*u*(1-u)/ramp;
     const double angle = sign*cruise*(elapsed < ramp ? ramp*u*u*u*(1-0.5*u) : elapsed - ramp/2);
     const double c = std::cos(angle), s = std::sin(angle);
-    const Vec3 radial{roomPad.x*c, -1.85*s, 0};
-    const Vec3 tangent{-roomPad.x*s, -1.85*c, 0};
+    const Vec3 radial{roomPad.x*c, -roomRadiusY*s, 0};
+    const Vec3 tangent{-roomPad.x*s, -roomRadiusY*c, 0};
     // The heading toward the room's center differs from the ellipse angle.
     return {{radial.x, radial.y, start.p.z}, w*tangent, alpha*tangent - w*w*radial,
             std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
@@ -147,13 +147,27 @@ static Target courseFlight(double t) {
     return transit(t, path[i-1], path[i]);
 }
 
-Motors Pilot::fly(const Streams& sensors) {
+Motors Pilot::fly(const Streams& sensors, const std::optional<ScanHint>& hint) {
     const auto& reading = sensors.latest(imu);
     state.update(reading);
     align(state, sensors.latest(camera), lens, padMark, room ? roomPad : pad, markRadius, 0);
     const double t = double(state.tick) / tickRate;
     if (t < takeoff || t >= shutdown) return {};
-    const Target aim = room ? roomCircuit(t) : courseFlight(t);
+    Target aim = room ? roomCircuit(t) : courseFlight(t);
+    // Only adjust the cruise setpoint. Leave the launch column, horizontal
+    // path and final approach to the local pilot even on a delayed link.
+    if (room) {
+        double yaw = 0;
+        if (hint && t >= 3.2 && t < 18.0 &&
+            hint->tick <= state.tick && state.tick - hint->tick < tickRate/2) {
+            aim.position.z += std::clamp(hint->climb,0.0,1.0);
+            yaw = std::clamp(hint->yaw,-pi/3,pi/3);
+        }
+        // A sudden reversal would saturate the mixer and disturb lift.
+        constexpr double step = (pi/4)/tickRate;
+        yawOffset += std::clamp(yaw-yawOffset,-step,step);
+        aim.yaw += yawOffset;
+    }
     const Vec3 demand = aim.acceleration + 4.0*(aim.position - state.position)
                         + 3.1*(aim.velocity - state.velocity) - gravity;
 

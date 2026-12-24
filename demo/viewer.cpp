@@ -82,7 +82,8 @@ void controls(Color* pixels, std::size_t count, double zoom) {
 
 } // namespace
 
-SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage)
+SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage,
+                         std::optional<double> completeness)
     : model(std::move(splats)), background(width*height,0x0e1722) {
     for (int y = top; y < bottom; ++y) {
         for (int x = 0; x < width; ++x) {
@@ -91,6 +92,11 @@ SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage)
         }
     }
     for (int y : {top-1,bottom}) std::fill_n(background.data()+y*width,width,0x304053);
+    if (completeness) {
+        char label[32];
+        std::snprintf(label,sizeof label,"%.1f%% COMPLETE",100 * *completeness);
+        text(background.data(),560,22,label,0xe3edf8);
+    }
     if (model.empty()) {
         const int x = std::max(0,width/2 - 6*int(std::strlen(emptyMessage)));
         text(background.data(),x,316,emptyMessage,0xe3edf8);

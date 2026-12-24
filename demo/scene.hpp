@@ -27,7 +27,7 @@ struct Scene {
         const double up = drone().orientation.rotate({0,0,1}).z;
         return std::acos(std::clamp(up,-1.0,1.0))*180/sim::pi;
     }
-    void step();
+    void step(const std::optional<ScanHint>& hint = {});
 
 private:
     Driver driver;

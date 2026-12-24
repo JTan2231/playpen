@@ -16,36 +16,45 @@ struct QuadPacket {
 
 class ScanNode {
 public:
-    explicit ScanNode(double degrees) : scan(degrees) {}
-    void receive(const QuadPacket& packet) {
+    explicit ScanNode(double degrees, bool guided = false) : scan(degrees), guided(guided) {}
+    std::optional<ScanHint> receive(const QuadPacket& packet) {
+        const int before = scan.frames();
         if (packet.motion) scan.read(*packet.motion, packet.image ? &*packet.image : nullptr);
+        if (guided && scan.frames() > before) return scan.hint();
+        return std::nullopt;
     }
     int frames() const { return scan.frames(); }
     std::vector<Gaussian> splats() const { return scan.splats(); }
 
 private:
     RoomScan scan;
+    bool guided;
 };
 
-// The simulator clocks the quad's publisher and the link. The host node
-// only runs on deliveries, including any still in flight after landing.
+// Each direction has independent bandwidth. The host node only runs on
+// deliveries, including any still in flight after landing.
 class RoomNetwork {
 public:
     explicit RoomNetwork(const Room& room)
-        : wifi(room.wifi), link(tickRate, wifi.mbps), receiver(room.cameraAngle) {}
+        : wifi(room.wifi), uplink(tickRate, wifi.mbps), downlink(tickRate, wifi.mbps),
+          receiver(room.cameraAngle, room.guided) {}
     void step(int tick, const robots::Streams& sensors);
     void finish();
     const ScanNode& host() const { return receiver; }
+    const std::optional<ScanHint>& feedback() const { return latest; }
     const NetworkStats& stats() const { return counts; }
 
 private:
     WifiSettings wifi;
-    net::WifiLink<QuadPacket> link;
+    net::WifiLink<QuadPacket> uplink;
+    net::WifiLink<ScanHint> downlink;
     ScanNode receiver;
+    std::optional<ScanHint> latest;
     NetworkStats counts;
     int lastTick = -1;
 
-    void deliver(int tick);
+    void deliverUploads(int tick);
+    void deliverFeedback(int tick);
 };
 
 } // namespace demo

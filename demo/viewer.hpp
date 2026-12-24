@@ -2,6 +2,7 @@
 
 #include "splat.hpp"
 #include "window.hpp"
+#include <optional>
 #include <vector>
 
 namespace demo {
@@ -9,7 +10,8 @@ namespace demo {
 class SplatViewer {
 public:
     explicit SplatViewer(std::vector<Gaussian> splats,
-                         const char* emptyMessage = "NO SURFACES RECONSTRUCTED");
+                         const char* emptyMessage = "NO SURFACES RECONSTRUCTED",
+                         std::optional<double> completeness = {});
     bool update(const ViewInput& input);
     const Color* frame();
 
