@@ -48,7 +48,7 @@ inline void telemetry(Color* image, const Scene& scene) {
     const auto* preset = scene.scenario;
     if (preset) {
         text(image,236,24,preset->title,light);
-        if (preset->mask) {
+        if (preset->hasFault()) {
             rect(604,26,11,11,0xb8cbff);
             text(image,623,25,"HEALTHY",0xb8cbff);
         }
@@ -71,19 +71,46 @@ inline void telemetry(Color* image, const Scene& scene) {
         constexpr Color fault = 0xff756d;
         const int start = preset ? (side ? preset->quadStart : preset->roverStart) : 0;
         const bool active = preset && preset->active(scene.ticks, start);
+        const auto sensor = preset ? preset->sensor : SensorFault::none;
         if (preset) {
             const char* state = "NORMAL";
-            if (active) {
+            if (scene.ticks < start) {
+                std::snprintf(number,sizeof number,"AT %.2f S",start*Scene::dt);
+                state = number;
+            } else if (!active) {
+                if (preset->duration && sensor != SensorFault::spikes) state = "RESTORED";
+            } else if (preset->mask) {
                 int count = 0;
                 for (int i = 0; i < 4; ++i) count += preset->affected(i);
                 std::snprintf(number,sizeof number,"%d OF 4 %s",count,preset->gain ? "WEAK" : "OFF");
                 state = number;
-            } else if (preset->mask && scene.ticks >= start) state = "RESTORED";
-            else if (preset->mask) {
-                std::snprintf(number,sizeof number,"AT %.2f S",start*Scene::dt);
-                state = number;
-            }
+            } else if (sensor == SensorFault::noise) state = "NOISY";
+            else if (sensor == SensorFault::spikes) state = "SPIKE";
+            else if (sensor == SensorFault::bias) state = "IMU BIAS";
+            else if (sensor == SensorFault::offline) state = "OFFLINE";
             text(image,x+17,603,state,active ? fault : muted);
+        }
+        const double altitude = scene.drone().position.z;
+        const double value = !side ? sim::length(scene.car().velocity)
+                           : preset ? altitude : std::max(0.0,altitude-scene.drone().half.z);
+        std::snprintf(number,sizeof number,side ? "%.2f M" : "%.2f M/S",value);
+        text(image,x+165,580,side ? (preset ? "CENTER Z" : "HEIGHT") : "SPEED",muted,1);
+        text(image,x+165,598,number,light);
+        if (sensor != SensorFault::none) {
+            // Show the same measurements the controller receives, even when stale.
+            const auto& feeds = side ? scene.quad.sensors : scene.rover.sensors;
+            const double rate = sim::length(feeds.latest(imu).value.angularRate);
+            std::snprintf(number,sizeof number,"%.3f",rate);
+            text(image,x+291,580,"GYRO RAD/S",muted,1);
+            text(image,x+291,598,number,light);
+            const auto& view = feeds.latest(camera).value;
+            const bool frozen = active && sensor == SensorFault::offline;
+            rect(x+399,569,view.width+2,view.height+2,frozen ? fault : rule);
+            for (int j = 0; j < view.height; ++j)
+                for (int i = 0; i < view.width; ++i)
+                    image[(570+j)*width+x+400+i] = view.pixel(i,j);
+            text(image,x+415,623,frozen ? "FROZEN" : "CAMERA",frozen ? fault : muted,1);
+            continue;
         }
         double rpm = 0;
         for (int i = 0; i < 4; ++i) {
@@ -102,12 +129,6 @@ inline void telemetry(Color* image, const Scene& scene) {
                 rect(x+410+12*i,618-h,7,h,accent);
             }
         }
-        const double altitude = scene.drone().position.z;
-        const double value = !side ? sim::length(scene.car().velocity)
-                           : preset ? altitude : std::max(0.0,altitude-scene.drone().half.z);
-        std::snprintf(number,sizeof number,side ? "%.2f M" : "%.2f M/S",value);
-        text(image,x+165,580,side ? (preset ? "CENTER Z" : "HEIGHT") : "SPEED",muted,1);
-        text(image,x+165,598,number,light);
         if (preset) {
             std::snprintf(number,sizeof number,side ? "%.0f DEG" : "%.2f M",side ? scene.tiltDegrees() : scene.distance);
             text(image,x+291,580,side ? "TILT" : "COURSE",muted,1);

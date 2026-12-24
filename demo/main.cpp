@@ -5,9 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iterator>
 #include <string>
 #include <thread>
+#include <vector>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -16,6 +16,7 @@
 namespace {
 using namespace demo;
 using Clock = std::chrono::steady_clock;
+using Cases = std::vector<const Scenario*>;
 volatile std::sig_atomic_t quit = 0;
 
 int headless(int runs) {
@@ -39,12 +40,11 @@ int headless(int runs) {
 
 // Use the same checkpoints for every scenario, including the full run
 // after the excerpt shown in the reel.
-int report(const Scenario* selected) {
+int report(const Cases& cases) {
     std::puts("            Rover course (m)    Quad tilt     Quad center Z (m)    Rover at 24 s"
               "\nCase          2 s      8 s       3.75 s         4 s      8 s       course   speed");
-    for (const auto& preset : scenarios) {
-        if (selected && &preset != selected) continue;
-        Scene s(&preset);
+    for (const auto* preset : cases) {
+        Scene s(preset);
         auto advance = [&](int ms) { while (s.ticks < ticksAt(ms)) s.step(); };
         advance(2000);
         const double launchDistance = s.distance;
@@ -53,7 +53,7 @@ int report(const Scenario* selected) {
         advance(4000);
         const double z = s.drone().position.z;
         advance(8000);
-        std::printf("%-10s %6.2f   %6.2f     %6.1f deg      %6.2f   %6.2f",preset.id,
+        std::printf("%-10s %6.2f   %6.2f     %6.1f deg      %6.2f   %6.2f",preset->id,
                     launchDistance,s.distance,tilt,z,s.drone().position.z);
         advance(Scene::duration*1000);
         std::printf("      %5.2f m  %.2f m/s\n",s.distance,sim::length(s.car().velocity));
@@ -68,7 +68,7 @@ struct Playback {
     bool compare;
     int stop;
 
-    Playback(const Scenario* preset, bool reel) : scene(preset), compare(preset && preset->mask) {
+    Playback(const Scenario* preset, bool reel) : scene(preset), compare(preset && preset->hasFault()) {
         constexpr int clip = 8 * Scene::hz;
         const int end = Scene::duration * Scene::hz;
         stop = reel && preset->quadStart < clip ? clip : end;
@@ -157,13 +157,13 @@ void terminal(const Color* pixels, const Scene& scene) {
     std::fflush(stdout);
 }
 
-int play(bool useTerminal, bool once, const Scenario* preset, bool reel) {
+int play(bool useTerminal, bool once, const Cases& cases) {
     Window window;
     if (!useTerminal && !window.open(width,height,"Playpen | Robotics")) {
 #if defined(__unix__) || defined(__APPLE__)
         if (!isatty(STDOUT_FILENO)) {
             std::fprintf(stderr,"No local display or terminal. Running headless.\n");
-            return reel || preset ? report(preset) : headless(1);
+            return cases.front() ? report(cases) : headless(1);
         }
 #endif
         useTerminal = true;
@@ -171,7 +171,7 @@ int play(bool useTerminal, bool once, const Scenario* preset, bool reel) {
     std::signal(SIGINT, [](int) { quit = 1; });
     std::signal(SIGTERM, [](int) { quit = 1; });
     std::size_t index = 0;
-    auto nextRun = [&] { return Playback(reel ? &scenarios[index] : preset,reel); };
+    auto nextRun = [&] { return Playback(cases[index],cases.size() > 1); };
     auto run = nextRun();
     Renderer renderer(run.scene);
     const int fps = useTerminal ? 24 : 60;
@@ -183,7 +183,7 @@ int play(bool useTerminal, bool once, const Scenario* preset, bool reel) {
         else if (!window.present(pixels)) break;
         run.advance(Scene::hz/fps);
         if (run.scene.ticks == run.stop) {
-            if (reel) index = (index + 1) % std::size(scenarios);
+            index = (index + 1) % cases.size();
             if (once && index == 0) break;
             run = nextRun();
         }
@@ -198,9 +198,16 @@ int play(bool useTerminal, bool once, const Scenario* preset, bool reel) {
 
 int main(int argc, char** argv) {
     auto option = [&](const char* name) { return argc > 1 && std::strcmp(argv[1],name) == 0; };
-    const bool reel = option("--faults");
+    const bool sensorReel = option("--sensors");
+    const bool reel = option("--faults") || sensorReel;
+    Cases cases;
     const Scenario* preset = nullptr;
     if (reel) {
+        // Each reel starts with the same healthy reference.
+        for (const auto& entry : scenarios) {
+            const bool sensor = entry.sensor != SensorFault::none;
+            if (!entry.hasFault() || sensor == sensorReel) cases.push_back(&entry);
+        }
         ++argv;
         --argc;
     } else if (option("--scenario")) {
@@ -211,9 +218,10 @@ int main(int argc, char** argv) {
         argv += 2;
         argc -= 2;
     }
+    if (!reel) cases.push_back(preset);
     if (argc == 1 || (argc == 2 && (option("--once") || option("--terminal"))))
-        return play(option("--terminal"),option("--once"),preset,reel);
-    if (argc == 2 && option("--headless")) return reel || preset ? report(preset) : headless(1);
+        return play(option("--terminal"),option("--once"),cases);
+    if (argc == 2 && option("--headless")) return reel || preset ? report(cases) : headless(1);
     if (!reel && (argc == 3 || (argc == 4 && option("--camera")))) {
         const char* number = argv[argc-1];
         char* end;
@@ -232,9 +240,10 @@ int main(int argc, char** argv) {
     }
     std::puts("Usage: ./playpen [--once | --terminal | --headless [runs] | --frame seconds]\n"
               "       ./playpen --faults [--once | --terminal | --headless]\n"
+              "       ./playpen --sensors [--once | --terminal | --headless]\n"
               "       ./playpen --scenario NAME [--once | --terminal | --headless | --frame seconds]\n"
               "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
-              "Default: loop the 24 s demo. --faults plays eight seconds per case.\n"
+              "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;

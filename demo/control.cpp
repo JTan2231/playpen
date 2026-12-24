@@ -29,6 +29,7 @@ double courseProgress(double distance, Vec3 rear) {
 }
 
 void Estimate::update(const Sample<ImuReading>& sample) {
+    if (sample.tick <= tick) return;
     const double dt = double(sample.tick - tick) / tickRate;
     tick = sample.tick;
     const auto& measurement = sample.value;
