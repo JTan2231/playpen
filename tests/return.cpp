@@ -24,10 +24,10 @@ static void fly(Scene& scene, const std::optional<ScanHint>& hint = {}) {
     assert(clear(scene,scene.drone().position,{radius,radius,vertical}));
 }
 
-static void aim(Scene& scene, Vec3 target) {
+static void aim(Scene& scene, Vec3 target, double yaw) {
     const bool extend = (scene.ticks-orbitEnd)%passTicks == 0;
     const auto action = extend ? ScanAction::extend : ScanAction::survey;
-    fly(scene,ScanHint{scene.ticks-1,{target-roomPad},action});
+    fly(scene,ScanHint{scene.ticks-1,{target-roomPad,yaw},action});
 }
 
 int main() {
@@ -36,33 +36,33 @@ int main() {
     preset.room->guided = true;
     Scene scene(&preset);
 
-    // Exercise real inertial and range readings without rendering video.
-    auto& sensors = scene.quad.sensors;
-    sensors = {};
-    sensors.add(imu,1,robots::Imu{});
-    sensors.add(lidar,framePeriod,robots::Lidar{});
-    sensors.add(camera,framePeriod,[](const robots::SensorInput&) { return robots::RgbFrame{}; });
-    sensors.sample({scene.world,0,0,Scene::dt});
     while (scene.ticks < orbitEnd) fly(scene);
 
     // Turn from the main hallway into its side branch and continue into
     // the room beyond. Only the test uses the floor plan to send hints.
     const Vec3 home = roomPad + Viewpoint{}.position;
+    // Face the branch during the approach so the onboard camera sees
+    // the floor through the doorway before the first crossing request.
+    const Vec3 branch = scene.indoor.spaces[3].center-scene.indoor.spaces[1].center;
+    const double yaw = std::atan2(branch.y,branch.x);
     Vec3 from = home;
     for (int i : {1,3,4}) {
         Vec3 goal = scene.indoor.spaces[i].center;
         goal.z = roomHeight;
+        // Stop inside the doorway while the floor is still visible.
+        // Cartons at the center of the last room obscure the approach.
+        if (i == 4) goal.y += scene.indoor.spaces[i].half.y - 1.0;
         const int legs = int(std::ceil(length(goal-from)/2.4));
         for (int leg = 1; leg <= legs; ++leg) {
             const Vec3 target = from + (goal-from)*(double(leg)/legs);
-            aim(scene,target);
+            aim(scene,target,yaw);
             for (int t = 1; t < legTicks; ++t) fly(scene);
             assert(!scene.returning() && length(scene.drone().position-target) < 0.1);
         }
         if (i == 3) {
             // A fresh hint through the side wall must also trigger a return.
             Scene unsafe = scene;
-            aim(unsafe,goal+Vec3{2.4,0,0});
+            aim(unsafe,goal+Vec3{2.4,0,0},yaw);
             assert(unsafe.unsafeHint() && unsafe.returning());
         }
         from = goal;

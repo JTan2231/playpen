@@ -23,12 +23,21 @@ struct WifiSettings {
 };
 
 struct NetworkStats {
-    int camera = 0, imu = 0, dropped = 0, feedback = 0, ranges = 0;
+    int camera = 0, imu = 0, dropped = 0, feedback = 0;
     int discovery = 0; // Host telemetry only, never part of the reply.
     double lastGain = -1; // Relative to the first orbit, when available.
 };
 
 inline constexpr double defaultMinGain = 0.05;
+
+// Zero leaves a stream clean. Levels 1–100 scale linearly, with 50
+// matching the IMU and camera in the noisy course scenario.
+struct SensorNoise {
+    static constexpr unsigned standard = 50;
+    unsigned imu = 0, camera = 0;
+
+    bool enabled() const { return imu || camera; }
+};
 
 struct Room {
     std::uint32_t seed = 1;
@@ -37,6 +46,7 @@ struct Room {
     bool guided = false;
     double minGain = defaultMinGain;
     unsigned spaces = 0; // Zero draws a random total, including the two rooms and connecting hall.
+    SensorNoise noise{};
     static constexpr unsigned minSpaces = 3, maxSpaces = 12;
     static constexpr double maxSpaceSide = 8; // Metres along either floor axis.
 };

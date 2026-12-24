@@ -14,36 +14,45 @@ static SensorFault sensorFault(const Scenario* preset, const SensorInput& input)
     return preset->active(input.tick, start) ? preset->sensor : SensorFault::none;
 }
 
+static double jitter(std::minstd_rand& rng) {
+    return 2.0 * rng() / (rng.max() + 1.0) - 1.0;
+}
+
 // Each source owns its random sequence, so replaying or copying a scene
 // reproduces its readings independently of the other sensors and rendering.
 static void addSensors(Streams& sensors, Camera view, const Scenario* preset, unsigned seed) {
-    sensors.add(imu, 1, [preset, unit = Imu{}, rng = std::minstd_rand(seed)]
+    const auto noise = preset && preset->room ? preset->room->noise : SensorNoise{};
+    sensors.add(imu, 1, [preset, noise, unit = Imu{}, rng = std::minstd_rand(seed)]
                 (const SensorInput& input) mutable {
         auto reading = unit(input);
         const auto fault = sensorFault(preset, input);
+        const auto level = fault == SensorFault::noise ? SensorNoise::standard : noise.imu;
         if (fault == SensorFault::bias) {
             reading.specificForce += {0.007, -0.003, 0.004}; // m/s^2
             reading.angularRate.z += 0.01; // rad/s
-        } else if (fault == SensorFault::noise || fault == SensorFault::spikes) {
+        } else if (level || fault == SensorFault::spikes) {
             const bool spike = fault == SensorFault::spikes;
-            auto jitter = [&] { return 2.0 * rng() / (rng.max() + 1.0) - 1.0; };
+            const double scale = double(level) / SensorNoise::standard;
             for (int i = 0; i < 3; ++i) {
-                reading.specificForce[i] += jitter() * (spike ? 10.0 : 0.1);
-                reading.angularRate[i] += jitter() * (spike ? 0.25 : 0.003);
+                reading.specificForce[i] += jitter(rng) * (spike ? 10.0 : 0.1*scale);
+                reading.angularRate[i] += jitter(rng) * (spike ? 0.25 : 0.003*scale);
             }
         }
         return reading;
     });
-    sensors.add(camera, framePeriod, [preset, view, rng = std::minstd_rand(seed + 1)]
+    sensors.add(camera, framePeriod, [preset, noise, view, rng = std::minstd_rand(seed + 1)]
                 (const SensorInput& input) mutable {
         auto frame = view(input);
         const auto fault = sensorFault(preset, input);
-        if (fault == SensorFault::noise || fault == SensorFault::spikes) {
-            // Salt and pepper noise leaves some landmarks recognizable.
-            const unsigned percent = fault == SensorFault::spikes ? 70 : 8;
+        const auto level = fault == SensorFault::noise ? SensorNoise::standard : noise.camera;
+        if (level || fault == SensorFault::spikes) {
+            // Split each old black/white pair of 1% buckets into 100 parts.
+            // This keeps the same corrupted pixels at 8% and during 70% spikes.
+            const unsigned threshold = fault == SensorFault::spikes ? 3500 : 8*level;
             for (std::size_t i = 0; i < frame.pixels.size(); i += 3) {
-                const unsigned r = rng() % 100;
-                if (r < percent) std::fill_n(frame.pixels.data() + i, 3, r % 2 ? 255 : 0);
+                const unsigned r = rng() % 10000;
+                const unsigned rank = (r%100 / 2)*100 + r/100;
+                if (rank < threshold) std::fill_n(frame.pixels.data() + i, 3, r % 2 ? 255 : 0);
             }
         }
         return frame;
@@ -59,7 +68,6 @@ Scene::Scene(const Scenario* preset) : scenario(preset) {
         const CameraMount lens = roomLens(room.cameraAngle);
         pilot = Pilot(true, lens);
         addSensors(quad.sensors,roomCamera(lens,room.seed,indoor),preset,5678);
-        if (room.guided) quad.sensors.add(lidar,framePeriod,Lidar{});
         sampleSensors();
         return;
     }
@@ -98,8 +106,7 @@ void Scene::step(const std::optional<ScanHint>& hint) {
         if (scenario) scenario->apply(drive.torque, ticks, scenario->roverStart, Rover::maxTorque);
         rover.drive(world.bodies.front(), world.obstacles, drive.torque, drive.steering, dt);
     }
-    const auto* ranges = !hasRover() && scenario->room->guided ? &quad.sensors.latest(lidar) : nullptr;
-    auto rotors = pilot.fly(quad.sensors.latest(imu),quad.sensors.latest(camera),hint,ranges);
+    auto rotors = pilot.fly(quad.sensors.latest(imu),quad.sensors.latest(camera),hint);
     if (scenario) scenario->apply(rotors, ticks, scenario->quadStart, Quadcopter::maxSpeed);
     quad.fly(world.bodies[quadIndex()], rotors, dt);
     world.step(dt);

@@ -26,18 +26,13 @@ inline std::uint32_t padPaint(double x, double y, sim::Vec3 center, std::uint32_
 
 inline std::uint32_t roomPaint(double x, double y, bool hall = false) {
     const bool seam = std::abs(x-std::round(x)) < 0.009 || std::abs(y-std::round(y)) < 0.009;
-    if (hall) return seam ? 0x638c92 : 0x92bdbd;
-    return padPaint(x,y,roomPad,seam ? 0x92a5b3 : 0xc5d1d8);
+    if (hall) return seam ? hallSeam : hallFloor;
+    return padPaint(x,y,roomPad,seam ? roomSeam : roomFloor);
 }
 
 inline std::array<std::uint32_t,3> roomColors(std::size_t i, std::size_t firstBox) {
     if (i < firstBox) return {0x5c7388,0x8197ab,0xb1c4d3};
-    constexpr std::array<std::uint32_t,3> cartons[] = {
-        {0x986343,0xc38654,0xefb477}, {0x4b7092,0x6795bc,0x9bc6e9},
-        {0xaf8153,0xd3a571,0xf2cf96}, {0xa5573e,0xd47450,0xff986d},
-        {0x577a76,0x74a59d,0x9cd2c4}
-    };
-    return cartons[(i-firstBox) % std::size(cartons)];
+    return cartonColors[(i-firstBox) % std::size(cartonColors)];
 }
 
 struct RoomTexture {

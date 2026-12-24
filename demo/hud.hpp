@@ -3,6 +3,7 @@
 #include "raster.hpp"
 #include "paint.hpp"
 #include <cstdio>
+#include <string>
 
 namespace demo {
 
@@ -38,6 +39,14 @@ inline void preview(Color* image, const robots::RgbFrame& view, int x, int y, in
         for (int i = 0; i < w; ++i)
             image[(y+j)*width + x+i] = view.pixel((2*i+1)*view.width/(2*w),v);
     }
+}
+
+inline std::string noiseLevels(const SensorNoise& noise) {
+    std::string levels;
+    if (noise.imu) levels = "IMU " + std::to_string(noise.imu);
+    if (noise.imu && noise.camera) levels += "  ";
+    if (noise.camera) levels += "CAMERA " + std::to_string(noise.camera);
+    return levels;
 }
 
 // The guided flight can end after any pass, so show progress within the current phase.
@@ -90,6 +99,8 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         const auto& room = *preset->room;
         std::snprintf(number,sizeof number,"SEED %u",room.seed);
         text(image,room.guided ? 400 : 420,25,number,muted);
+        if (room.noise.enabled())
+            text(image,236,48,("NOISE  " + noiseLevels(room.noise)).c_str(),amber,1);
         if (room.guided) {
             const auto phase = surveyPhase(scene);
             text(image,604,25,phase.label,muted);

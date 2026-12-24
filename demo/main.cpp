@@ -153,9 +153,10 @@ int roomReport(const Scenario* preset, bool capture = false) {
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
                 stats.camera,stats.imu,stats.dropped,room.guided ? "on" : "off",stats.feedback,
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
+    if (room.noise.enabled())
+        std::printf("Sensor noise (1-100): %s\n",noiseLevels(room.noise).c_str());
     if (room.guided) {
-        std::printf("Flight visited %zu of %zu spaces, host received %d lidar scans\n",
-                    s.spacesVisited(),s.indoor.spaces.size(),stats.ranges);
+        std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
         const auto& search = host.progress();
         const auto& passes = search.history();
         for (std::size_t i = 0; i < passes.size(); ++i) {
@@ -276,6 +277,10 @@ void terminal(const Color* pixels, const Scene& scene) {
                       std::max(0.0,scene.drone().position.z-scene.drone().half.z));
     }
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
+    if (!scene.hasRover() && p->room->noise.enabled()) {
+        out += "\r\n";
+        out.append("Noise " + noiseLevels(p->room->noise),0,cols);
+    }
     std::fputs(out.c_str(),stdout);
     std::fflush(stdout);
 }
@@ -338,11 +343,14 @@ int play(bool useTerminal, bool once, const Cases& cases) {
 
 bool roomOptions(Room& room, int& argc, char**& argv) {
     auto& wifi = room.wifi;
+    auto& noise = room.noise;
     std::set<std::string_view> seen;
     while (argc > 1) {
         const std::string_view name = argv[1];
         const char* value = argc > 2 ? argv[2] : "";
-        if (name == "--seed" || name == "--quad-network" || name == "--host-network" ||
+        int consumed = 2;
+        const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise";
+        if (noiseLevel || name == "--seed" || name == "--quad-network" || name == "--host-network" ||
             name == "--wifi-mbps" || name == "--spaces") {
             std::uint32_t number;
             const auto* end = value + std::strlen(value);
@@ -351,7 +359,14 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 std::fprintf(stderr,"Expected an unsigned integer after %s.\n",argv[1]);
                 return false;
             }
-            if (name == "--seed") room.seed = number;
+            if (noiseLevel) {
+                if (number < 1 || number > 100) {
+                    std::fprintf(stderr,"Expected %s from 1 to 100.\n",argv[1]);
+                    return false;
+                }
+                if (name == "--imu-noise") noise.imu = number;
+                else noise.camera = number;
+            } else if (name == "--seed") room.seed = number;
             else if (name == "--spaces") {
                 if (number < Room::minSpaces || number > Room::maxSpaces) {
                     std::fprintf(stderr,"Expected --spaces from %u to %u.\n",Room::minSpaces,Room::maxSpaces);
@@ -365,8 +380,9 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 std::fprintf(stderr,"Expected --wifi-mbps from 1 to 10000.\n");
                 return false;
             }
-        } else if (name == "--guided") {
-            room.guided = true;
+        } else if (name == "--guided" || name == "--noisy") {
+            consumed = 1;
+            if (name == "--guided") room.guided = true;
         } else if (name == "--publish") {
             const std::string_view streams = value;
             const bool both = streams == "camera,imu" || streams == "imu,camera";
@@ -398,9 +414,13 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
             std::fprintf(stderr,"Duplicate room option %s.\n",argv[1]);
             return false;
         }
-        const int consumed = name == "--guided" ? 1 : 2;
         argv += consumed;
         argc -= consumed;
+    }
+    // Apply defaults last so explicit levels take precedence in either order.
+    if (seen.count("--noisy")) {
+        if (!noise.imu) noise.imu = SensorNoise::standard;
+        if (!noise.camera) noise.camera = SensorNoise::standard;
     }
     // Choose once per invocation. The same seed and space count reproduce
     // the layout regardless of any camera angle override.
@@ -473,10 +493,13 @@ int main(int argc, char** argv) {
               "Room only: add [--seed N] [--camera-angle degrees] after --scenario room.\n"
               "Both default to random. 0 looks forward, 90 looks straight down. Only --camera quad is available.\n"
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
+              "  --noisy                              Set camera and IMU noise to level 50 unless overridden.\n"
+              "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default clean).\n"
+              "  --camera-noise N                     Black and white pixel noise, 1 to 100 (default clean).\n"
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
               "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
-              "  --guided                             Fly one orbit, then explore through doorways using discovery and lidar.\n"
+              "  --guided                             Fly one orbit, then explore using the camera and IMU.\n"
               "                                       Return when the discovery rate reaches the cutoff. No pass limit.\n"
               "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate (default %g%%, enables guidance).\n"
               "Room --headless reports newly discovered surface samples and the host's current view score.\n"

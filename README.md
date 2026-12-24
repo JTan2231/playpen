@@ -61,6 +61,29 @@ Each launch picks a random seed and a fixed camera angle. The seed also sets the
 
 `--splat` runs the full flight without a window and writes the initial viewer image. `--headless` reports the host's received samples, dropped frames and Gaussian count alongside the flight measurements.
 
+### Room sensor noise
+
+The quad uses only the camera and IMU, including on guided flights. Both are clean by default. Add `--noisy` to set both to **level 50**, or set individual levels with whole numbers from **1 to 100**. Without `--noisy`, sensors you leave out stay clean. With `--noisy`, explicit levels override the preset in either order.
+
+```sh
+./playpen --scenario room --seed 42 --camera-angle 35 --noisy --once
+./playpen --scenario room --seed 42 --camera-noise 25 --once
+./playpen --scenario room --seed 42 --camera-angle 35 --noisy --imu-noise 2 --headless
+./playpen --scenario room --seed 17 --camera-angle 45.5 --min-gain 100 \
+    --imu-noise 1 --camera-noise 5 --headless
+```
+
+Each level scales the noise linearly. Level 50 matches the IMU and camera noise in `--scenario noisy`.
+
+| Option | Level 50 | Level 100 |
+| --- | --- | --- |
+| `--imu-noise N` | Up to ±0.1 m/s² and ±0.003 rad/s per axis | Up to ±0.2 m/s² and ±0.006 rad/s per axis |
+| `--camera-noise N` | About 8% of pixels turn black or white | About 16% of pixels turn black or white |
+
+Each sensor has its own repeatable noise sequence. The pilot, onboard preview and Wi-Fi upload use the same readings. The display and `--headless` report show the active noise levels.
+
+IMU errors accumulate over time and can make the quad miss the pad. Camera noise can make familiar surfaces look new and prolong a guided search.
+
 ### Discovery and guided flight
 
 With `--guided` the quad flies **one baseline ellipse** exactly as in the default run. At 20 s it finishes the lap above the pad. The host then chooses where to fly and which way to look from the scan so far. Change the seed while keeping the camera angle fixed to see how different layouts lead to different routes.
@@ -76,11 +99,11 @@ With `--guided` the quad flies **one baseline ellipse** exactly as in the defaul
 
 When enough camera motion allows another keyframe to be reconstructed, the host replaces the gain for the surfaces facing that view. It uses the same plane checks as the Gaussian scan, with only the evidence received so far. A view that reveals nothing clears its previous gain. Surfaces outside the view keep theirs. For example, if the last look left revealed 30 new samples and the last look right revealed 8, the host favors the left. If another look left adds only 2, the right now has priority.
 
-**Finding openings.** Guided flights add a level, 360° planar lidar that samples 360 directions at 15 Hz, out to 5 m. The pilot and host each build a separate grid of free space and wall hits from range readings and their own motion estimates. They use readings near 2 m, where the quad clears the cartons and fits under every doorway. Lidar guides navigation only. RGB and IMU still supply all of the surface discoveries and Gaussian splats.
+**Finding openings.** The pilot and host each use their own IMU pose estimate and RGB frames to map where the quad can fly at 2 m. They recognize the floor paint and carton lid colors. Using the camera calibration, they project each candidate location into the image at floor level and at the maximum carton height of 1.4 m. A clear view of the floor or a low surface past that location gives evidence that a wall does not block the path. The quad turns toward openings to check them. Occluded areas may remain unexplored.
 
-**Choosing the next view.** The host searches connected free space for frontiers, the edges where the next scan could reveal an unexplored area. It favors wider, closer openings and evaluates five headings for each proposed move. It scores the view using recent discoveries, distance from previous perspectives and how well the camera faces the route. A path can lead back through a familiar hallway to reach a new branch. When no reachable frontier remains, the host looks for productive views nearby using moves of 1.6 m and 2.4 m in 16 directions.
+**Choosing the next view.** The host searches connected free space for frontiers, the edges where another camera view could reveal an unexplored area. It favors wider, closer openings and evaluates five headings for each proposed move. It scores the view using recent discoveries, distance from previous perspectives and how well the camera faces the route. A path can lead back through a familiar hallway to reach a new branch. When no reachable frontier remains, the host looks for productive views nearby using moves of 1.6 m and 2.4 m in 16 directions.
 
-Each 2.8 s leg covers up to 2.8 m and turns up to 60°. The host checks the whole segment for rotor clearance and the pilot verifies it independently. Outside the known clear area of the baseline lap, the quad stays at 2 m and only crosses measured free space. Inside that area it can climb to 3 m, or 2.6 m for shallow camera angles.
+Each 2.8 s leg covers up to 2.8 m and turns up to 60°. The host checks the whole segment for rotor clearance and the pilot verifies it independently. Outside the known clear area of the baseline lap, the quad stays at 2 m and only crosses space it has judged clear from the camera frames. Inside that area it can climb to 3 m, or 2.6 m for shallow camera angles.
 
 **When to land.** The host measures new surface samples per usable keyframe. The baseline orbit sets the reference rate. Each 16.8 s search pass covers six moves. The quad keeps exploring as long as the rate exceeds the cutoff, with no limit on flight time or number of passes.
 
@@ -107,7 +130,7 @@ The simulator advances the world and the link in one process. The quad and host 
 
 The uncompressed 640×480 RGB8 camera at 15 Hz needs about 111 Mbps. The quad sends fresh samples in capture order with their original timestamps. If an upload is still in progress at the next exposure, the quad skips that frame and queues the IMU reading. The host finishes receiving queued samples after landing. The link models transmission time and congestion, without radio interference or protocol overhead.
 
-In guided mode each paired RGB and IMU upload also carries the matching 1,440-byte lidar scan. Congestion drops the range scan with its image. The host sends one reply for each accepted RGB frame paired with its IMU sample. The reply carries the exposure tick, a target position relative to launch, a heading and a survey, extend or land command. The return link starts transmission when the host receives the upload. The received count includes neutral hints, stale replies and any delivered after landing.
+In guided mode the host sends one reply for each accepted RGB frame paired with its IMU sample. The reply carries the exposure tick, a target position relative to launch, a heading and a survey, extend or land command. The return link starts transmission when the host receives the upload. The received count includes neutral hints, stale replies and any delivered after landing.
 
 Try the same flight on a slower link, with a disconnected host or with only the camera published. The last two runs produce zero Gaussians.
 

@@ -76,6 +76,57 @@ static void feedback() {
     assert(spiky.rover.wheels[0].steer != healthy.rover.wheels[0].steer);
 }
 
+static void roomNoise() {
+    Scenario room = *findScenario("room");
+    Scenario full = room;
+    full.room->guided = true;
+    full.room->noise = {100,100};
+    Scene clean(&room), noisy(&full);
+    // Sample a second exposure before takeoff, while all poses still agree.
+    const int tick = framePeriod+1;
+    advanceTo(clean,tick);
+    advanceTo(noisy,tick);
+    const auto& ideal = clean.quad.sensors;
+    const auto& replay = noisy.quad.sensors;
+    auto check = [&](SensorNoise levels) {
+        Scenario preset = room;
+        preset.room->noise = levels;
+        Scene scene(&preset);
+        advanceTo(scene,tick);
+        const auto& sensors = scene.quad.sensors;
+        assert(sensors.latest(imu).tick == tick);
+        assert(sensors.latest(camera).tick == framePeriod);
+
+        const auto& base = ideal.latest(imu).value;
+        const auto& reading = sensors.latest(imu).value;
+        const auto& max = replay.latest(imu).value;
+        auto jitter = [&](sim::Vec3 error, sim::Vec3 peak, double limit) {
+            assert(length(peak) > 0 && length(error - (levels.imu/100.0)*peak) < 1e-12);
+            for (int i = 0; i < 3; ++i) assert(std::abs(peak[i]) <= limit);
+        };
+        jitter(reading.specificForce-base.specificForce,max.specificForce-base.specificForce,0.2);
+        jitter(reading.angularRate-base.angularRate,max.angularRate-base.angularRate,0.006);
+
+        const auto& original = ideal.latest(camera).value;
+        const auto& image = sensors.latest(camera).value;
+        if (levels.camera == 100) assert(image.pixels == replay.latest(camera).value.pixels);
+        int changed = 0;
+        for (int y = 0; y < image.height; ++y)
+            for (int x = 0; x < image.width; ++x) {
+                const auto pixel = image.pixel(x,y);
+                if (pixel == original.pixel(x,y)) continue;
+                assert(pixel == 0 || pixel == 0xffffff);
+                ++changed;
+            }
+        const double fraction = double(changed)/(image.width*image.height);
+        assert(std::abs(fraction - 0.0016*levels.camera) <= 0.0002*levels.camera);
+    };
+    check({1,1});
+    check({50,50});
+    check({100,0});
+    check({0,100});
+}
+
 static void outages() {
     constexpr auto immediate = sensorCase("startup", "STARTUP", SensorFault::offline);
     Scene startup(&immediate);
@@ -106,6 +157,7 @@ int main() {
     measurements("spiky", SensorFault::spikes);
     measurements("bias", SensorFault::bias);
     feedback();
+    roomNoise();
     outages();
     std::puts("Sensor fault tests passed");
 }

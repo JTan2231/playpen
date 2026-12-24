@@ -180,7 +180,7 @@ void Pilot::nextLeg(const std::optional<ScanHint>& hint) {
     if (fresh && (end ? hint->action == ScanAction::extend
                       : hint->action == ScanAction::survey)) {
         Vec3 goal = hint->target.position;
-        if (rangeTick < 0) {
+        if (navigation.empty()) {
             for (int i = 0; i < 3; ++i) goal[i] = std::clamp(goal[i],surveyMin[i],surveyMax[i]);
         }
         const Vec3 step = goal-from.position;
@@ -203,14 +203,14 @@ void Pilot::nextLeg(const std::optional<ScanHint>& hint) {
 }
 
 Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& image,
-                  const std::optional<ScanHint>& hint, const Sample<LidarScan>* ranges) {
+                  const std::optional<ScanHint>& hint) {
     const int previousTick = state.tick;
     state.update(reading);
+    const bool fresh = image.tick == state.tick && image.tick > state.frameTick;
     align(state, image, lens, padMark, room ? Vec3{} : pad, markRadius, 0);
-    if (ranges && ranges->tick == state.tick && rangeTick < ranges->tick) {
-        navigation.observe(state.position,state.orientation,ranges->value);
-        rangeTick = ranges->tick;
-    }
+    if (room && fresh)
+        navigation.observe(state.position + state.orientation.rotate(lens.offset),
+                           state.orientation*lens.rotation,image.value);
     if (room && previousTick < state.tick && returnStart < 0 &&
         state.tick >= orbitEnd && state.tick <= descentTick() &&
         (state.tick-orbitEnd)%legTicks == 0)

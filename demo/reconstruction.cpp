@@ -151,17 +151,15 @@ Levels consensus(Levels& samples) {
 } // namespace
 
 std::optional<int> RoomScan::read(const robots::Sample<robots::ImuReading>& motion,
-                                  const robots::Sample<RgbFrame>* image,
-                                  const robots::Sample<robots::LidarScan>* ranges) {
+                                  const robots::Sample<RgbFrame>* image) {
     pose.update(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
     const auto& frame = *image;
     if (frame.tick <= pose.frameTick || frame.tick != pose.tick) return std::nullopt;
     pose.frameTick = frame.tick;
     ++frameCount;
-    if (ranges && ranges->tick == frame.tick)
-        navigation.observe(pose.position,pose.orientation,ranges->value);
     const Vec3 origin = pose.position + pose.orientation.rotate(lens.offset);
+    navigation.observe(origin,pose.orientation*lens.rotation,frame.value);
     // Wait for parallax. Use two supporting views on opposite sides
     // of the reference frame without storing a flight's worth of RGB.
     if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;

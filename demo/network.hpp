@@ -13,7 +13,6 @@ namespace demo {
 struct QuadPacket {
     std::optional<robots::Sample<robots::ImuReading>> motion;
     std::optional<robots::Sample<robots::RgbFrame>> image;
-    std::optional<robots::Sample<robots::LidarScan>> ranges{};
 };
 
 class ScanNode {

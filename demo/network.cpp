@@ -5,8 +5,7 @@ namespace demo {
 std::optional<ScanHint> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion) return std::nullopt;
     const int before = scan.frames();
-    const auto keyframe = scan.read(*packet.motion, packet.image ? &*packet.image : nullptr,
-                                    packet.ranges ? &*packet.ranges : nullptr);
+    const auto keyframe = scan.read(*packet.motion, packet.image ? &*packet.image : nullptr);
     if (scan.frames() == before) return std::nullopt;
 
     currentScore = scan.viewScore();
@@ -50,15 +49,6 @@ void RoomNetwork::step(int tick, const robots::Streams& sensors) {
             else {
                 packet.image = frame;
                 bytes += frame.value.pixels.size();
-                // Guided range scans travel with the matching RGB/IMU
-                // samples and are dropped with the image on congestion.
-                if (packet.motion && sensors.has(lidar)) {
-                    const auto& ranges = sensors.latest(lidar);
-                    if (ranges.tick == tick) {
-                        packet.ranges = ranges;
-                        bytes += sizeof(ranges.value.distances);
-                    }
-                }
             }
         }
     }
@@ -69,7 +59,6 @@ void RoomNetwork::deliverUploads(int tick) {
     uplink.deliver(tick, [&](const QuadPacket& packet) {
         if (packet.motion) ++counts.imu;
         if (packet.image) ++counts.camera;
-        if (packet.ranges) ++counts.ranges;
         // Transmission starts on receipt. The hint retains the exposure tick.
         if (auto hint = receiver.receive(packet))
             downlink.send(tick, sizeof(int) + 4 * sizeof(double) + sizeof(ScanAction), *hint);

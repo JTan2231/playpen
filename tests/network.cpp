@@ -16,7 +16,6 @@ static robots::Streams onboard() {
 static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
     RoomNetwork network(wifi,45,true);
     auto sensors = onboard();
-    sensors.add(lidar,framePeriod,[](const robots::SensorInput&) { return robots::LidarScan{}; });
     sim::World empty;
     for (int tick = 0; tick <= 2*framePeriod; ++tick) {
         // Miss one exposure and its IMU sample. Both old readings are
@@ -30,7 +29,6 @@ static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
     network.finish();
     assert(network.stats().camera == (getsCamera ? 2 : 0));
     assert(network.stats().imu == (getsImu ? 2*framePeriod : 0));
-    assert(network.stats().ranges == (getsCamera && getsImu ? 2 : 0));
     assert(network.stats().dropped == 0);
     assert(network.host().frames() == (getsCamera && getsImu ? 2 : 0));
     assert(network.host().discovery().total() == 0 && network.host().score() == 0);
@@ -43,24 +41,27 @@ static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
     }
 }
 
-static void roundTrip() {
-    RoomNetwork baseline({},45,false);
-    RoomNetwork guided({},45,true);
+static void roundTrip(int mbps, int uploadTicks) {
+    WifiSettings wifi;
+    wifi.mbps = mbps;
+    RoomNetwork baseline(wifi,45,false);
+    RoomNetwork guided(wifi,45,true);
     auto sensors = onboard();
     sim::World empty;
-    // At 150 Mbps, RGB + IMU takes 11.8 ticks. A reply to the host's
-    // first delivery at tick 12 cannot reach the quad until tick 13.
-    for (int tick = 0; tick <= framePeriod+13; ++tick) {
+    // Guidance adds a reply one tick later. The upload is identical.
+    const int reply = uploadTicks+1;
+    for (int tick = 0; tick <= framePeriod+reply; ++tick) {
         sensors.sample({empty,0,tick,1.0/tickRate});
         baseline.step(tick,sensors);
         guided.step(tick,sensors);
         assert(!baseline.feedback() && baseline.stats().feedback == 0);
         assert(guided.host().frames() == baseline.host().frames());
-        assert(guided.host().frames() == (tick >= 12) + (tick >= framePeriod+12));
-        if (tick < 13) {
+        assert(guided.stats().imu == baseline.stats().imu);
+        assert(guided.host().frames() == (tick >= uploadTicks) + (tick >= framePeriod+uploadTicks));
+        if (tick < reply) {
             assert(!guided.feedback() && guided.stats().feedback == 0);
         } else {
-            const bool second = tick >= framePeriod+13;
+            const bool second = tick >= framePeriod+reply;
             assert(guided.stats().feedback == (second ? 2 : 1));
             assert(guided.feedback() && guided.feedback()->tick == (second ? framePeriod : 0));
         }
@@ -84,7 +85,6 @@ static void slowLink() {
     wifi.mbps = 60;
     RoomNetwork network(wifi,45,true);
     auto sensors = onboard();
-    sensors.add(lidar,framePeriod,[](const robots::SensorInput&) { return robots::LidarScan{}; });
     sim::World empty;
     for (int tick = 0; tick <= 4*framePeriod; ++tick) {
         sensors.sample({empty,0,tick,1.0/tickRate});
@@ -102,7 +102,6 @@ static void slowLink() {
     for (int i = 0; i < 2; ++i) {
         network.finish(); // Draining a second time cannot replay the tail.
         assert(network.stats().camera == 3 && network.stats().dropped == 2);
-        assert(network.stats().ranges == 3);
         assert(network.stats().imu == 4*framePeriod+1);
         assert(network.host().frames() == 3);
         assert(network.stats().feedback == 3);
@@ -278,7 +277,10 @@ int main() {
     routing({7,7,false,true},false,true);
     routing({7,7,false,false},false,false);
     pairing();
-    roundTrip();
+    roundTrip(150,12);
+    // At 177 Mbps the 921,648-byte RGB + IMU packet fits in 10 ticks
+    // with just 227 bytes to spare. An extra kilobyte would delay the reply.
+    roundTrip(177,10);
     slowLink();
     searchDecisions();
     baseline();

@@ -73,18 +73,19 @@ Viewpoint Discovery::nextView(Viewpoint start, const robots::CameraMount& lens,
             p.z = height;
             if (length(p-start.position) > maxStep || !navigation.clear(start.position,p)) continue;
             // Descend before leaving the region with known headroom.
-            if (route && height > roomHeight && start.position.z > roomHeight) continue;
+            if (route && height > roomHeight &&
+                (start.position.z > roomHeight || length(p-route->goal) < 1.5)) continue;
             for (double turn : {0.0,-maxTurn/2,maxTurn/2,-maxTurn,maxTurn}) {
                 const double yaw = start.yaw+turn;
                 const Quat body = Quat::axisAngle({0,0,1},yaw);
                 double value = utility(p+body.rotate(lens.offset),body*lens.rotation);
                 if (route) {
-                    // Favor a view along the next leg. Bound the influence
-                    // of a large patch of previously productive surfaces so
-                    // that it cannot monopolize a search across many rooms.
-                    const auto along = normalized(route->step-start.position);
+                    // Look toward unseen space on approach. A sideways
+                    // move alone may leave the opening behind the camera.
+                    const auto along = length(route->goal-route->step) < 1.5
+                                     ? route->direction : normalized(route->step-start.position);
                     const double facing = dot(along,body.rotate({1,0,0}));
-                    value = route->weight*(2 + facing + 0.35*std::log1p(value));
+                    value = route->weight*(2 + 1.5*facing + 0.2*std::log1p(value));
                 }
                 if (value > highest) {
                     best = {p,yaw};

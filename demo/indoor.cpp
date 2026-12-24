@@ -113,7 +113,7 @@ void furnish(const IndoorLayout& layout, std::vector<Box>& map, std::mt19937& rn
         const double area = 4*s.half.x*s.half.y;
         const auto count = std::size_t(0.375*area);
         for (int attempt = 0; attempt < 200 && map.size() < start+count; ++attempt) {
-            const Vec3 h{random(0.20,0.68),random(0.18,0.55),random(0.13,0.70)};
+            const Vec3 h{random(0.20,0.68),random(0.18,0.55),random(0.13,maxCartonHeight/2)};
             const Vec3 reach = s.half - h - Vec3{wallThickness+0.12,wallThickness+0.12,0};
             const Vec3 p{s.center.x+random(-reach.x,reach.x),s.center.y+random(-reach.y,reach.y),h.z};
             if (s.hall && std::abs(p.y) < h.y+0.85) continue;

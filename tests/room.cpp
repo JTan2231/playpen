@@ -219,7 +219,6 @@ static Result circuit(Scenario preset, double degrees) {
     const auto& scan = network.host();
     assert(scan.frames() == 1 + scene.ticks/framePeriod);
     assert(network.stats().feedback == (guided ? scan.frames() : 0));
-    assert(network.stats().ranges == (guided ? scan.frames() : 0));
     assert(scan.discovery().total() > 0);
     // Only the test translates the host's local map into the simulator frame.
     auto model = scan.splats();

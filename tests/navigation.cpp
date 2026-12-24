@@ -1,6 +1,6 @@
 #include "../demo/navigation.hpp"
 #include "../demo/discovery.hpp"
-#include "../demo/indoor.hpp"
+#include "../demo/paint.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -15,6 +15,7 @@ static Navigation mapCorner(double width) {
     sim::World world;
     world.bodies.emplace_back();
     world.obstacles = {
+        {{5,9,-0.1},{5,9,0.1}},
         {{1,5,1.5},{0.1,2,1.5}}, {{5,3,1.5},{4,0.1,1.5}},
         {{3,7,1.5},{2,0.1,1.5}}, {{9,10,1.5},{0.1,7,1.5}},
         {{5,4-width/4,1.5},{0.1,1-width/4,1.5}},
@@ -23,11 +24,14 @@ static Navigation mapCorner(double width) {
     };
     Navigation nav;
     auto& body = world.bodies.front();
+    const robots::Camera camera{roomLens(45),[](double,double) { return roomFloor; }};
     for (Vec3 p : {start,corner}) {
         body.position = p;
-        body.orientation = sim::Quat::axisAngle({0,0,1},p.x);
-        const auto scan = robots::Lidar{}({world,0,0,1.0/tickRate});
-        nav.observe(p,body.orientation,scan);
+        for (int i = 0; i < 4; ++i) {
+            body.orientation = sim::Quat::axisAngle({0,0,1},i*sim::pi/2);
+            nav.observe(body.localToWorld(camera.mount.offset),body.orientation*camera.mount.rotation,
+                        camera({world,0,0,1.0/tickRate}));
+        }
     }
     return nav;
 }
@@ -35,11 +39,12 @@ static Navigation mapCorner(double width) {
 static void clearance() {
     Navigation empty;
     assert(empty.clear(surveyMin,surveyMax));
+    empty.observe(start,roomLens(45).rotation,robots::RgbFrame{});
     assert(!empty.clear(start,corner) && empty.routes(start).empty());
 
     const auto nav = mapCorner(2.2);
     assert(nav.clear(start,corner) && nav.clear(corner,beyond));
-    assert(!nav.clear(corner,{7,12,roomHeight})); // Beyond sensor range.
+    assert(!nav.clear(corner,{7,15,roomHeight})); // Beyond the observed floor.
     assert(!nav.clear(start,{7,5,2.8}));          // Above the lintel opening.
     assert(!nav.clear(start,{7,6.8,roomHeight})); // Center fits, rotors do not.
     const auto narrow = mapCorner(0.8);
@@ -61,13 +66,39 @@ static void aroundCorner() {
     assert(found);
 }
 
+static robots::RgbFrame floorImage() {
+    robots::RgbFrame image;
+    for (std::size_t i = 0; i < image.pixels.size(); i += 3) {
+        image.pixels[i] = roomFloor >> 16;
+        image.pixels[i+1] = (roomFloor >> 8) & 255;
+        image.pixels[i+2] = roomFloor & 255;
+    }
+    return image;
+}
+
+static void fieldOfView() {
+    Navigation nav;
+    const auto image = floorImage();
+    const auto down = roomLens(90).rotation;
+    const auto turn = sim::Quat::axisAngle({0,0,1},sim::pi/2);
+    // A downward camera at 2 m sees a 3 m by 4 m floor patch.
+    // Only the longer axis has room for this move plus the rotor margin.
+    const auto east = start + Vec3{1.125,0,0}, north = start + Vec3{0,1.125,0};
+    nav.observe(start,down,image);
+    assert(nav.clear(start,north) && !nav.clear(start,east));
+    nav.observe(start,turn*down,robots::RgbFrame{});
+    assert(!nav.clear(start,east));
+    nav.observe(start,turn*down,image);
+    assert(nav.clear(start,east) && nav.clear(start,north));
+}
+
 static void discoveryPriority() {
     Navigation nav;
     const Viewpoint origin{{0,10,roomHeight},0};
-    robots::LidarScan scan;
-    scan.distances.fill(scan.range);
-    nav.observe(origin.position,{},scan);
+    const auto image = floorImage();
     const robots::CameraMount lens{{},sim::Quat::axisAngle({0,1,0},sim::pi/2)};
+    for (int i = 0; i < 4; ++i)
+        nav.observe(origin.position,sim::Quat::axisAngle({0,0,1},i*sim::pi/2)*roomLens(68).rotation,image);
     Discovery discovery;
     // The same map has openings in both directions. Change only which
     // patch of the floor yielded new observations on the last look.
@@ -83,7 +114,7 @@ static void discoveryPriority() {
     }
 }
 
-// Give the planner only range readings from a baseline lap and from the
+// Give the planner only camera frames and poses from a baseline lap and from the
 // legs it selects. With equal RGB scores it should explore new openings.
 static void explore(unsigned seed) {
     Room room;
@@ -93,10 +124,13 @@ static void explore(unsigned seed) {
     auto& quad = world.bodies.emplace_back();
     Navigation nav;
     Discovery discovery;
+    const auto lens = roomLens(45);
+    const auto camera = roomCamera(lens,seed,indoor);
     auto observe = [&](Vec3 p, double yaw) {
         quad.position = p+roomPad;
         quad.orientation = sim::Quat::axisAngle({0,0,1},yaw);
-        nav.observe(p,quad.orientation,robots::Lidar{}({world,0,0,1.0/tickRate}));
+        nav.observe(p + quad.orientation.rotate(lens.offset),quad.orientation*lens.rotation,
+                    camera({world,0,0,1.0/tickRate}));
     };
     for (int i = 0; i < 80; ++i) {
         const double a = 2*sim::pi*i/80;
@@ -105,8 +139,8 @@ static void explore(unsigned seed) {
     Viewpoint view;
     bool entered = false;
     // Exercise a fixed sample of decisions with no live discovery signal.
-    for (int leg = 0; leg < 30; ++leg) {
-        const auto next = discovery.nextView(view,{},nav);
+    for (int leg = 0; leg < 30 && !entered; ++leg) {
+        const auto next = discovery.nextView(view,lens,nav);
         const auto step = next.position-view.position;
         assert(length(step) <= maxStep && std::abs(next.yaw-view.yaw) <= maxTurn+1e-9);
         assert(nav.clear(view.position,next.position));
@@ -133,6 +167,7 @@ static void explore(unsigned seed) {
 int main() {
     clearance();
     aroundCorner();
+    fieldOfView();
     discoveryPriority();
     for (unsigned seed : {1,4,7,17,23,42,57,58,125}) explore(seed);
     std::puts("Indoor navigation tests passed");

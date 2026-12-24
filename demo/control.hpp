@@ -68,12 +68,10 @@ struct Pilot {
     void nextLeg(const std::optional<ScanHint>& hint);
     robots::Motors fly(const robots::Sample<robots::ImuReading>& motion,
                        const robots::Sample<robots::RgbFrame>& image,
-                       const std::optional<ScanHint>& hint = {},
-                       const robots::Sample<robots::LidarScan>* ranges = nullptr);
+                       const std::optional<ScanHint>& hint = {});
 
 private:
     Navigation navigation;
-    int rangeTick = -1;
     std::vector<sim::Vec3> trail;
     struct Stop { int tick; Viewpoint view; };
     std::vector<Stop> home;

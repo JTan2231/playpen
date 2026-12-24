@@ -15,8 +15,7 @@ public:
     explicit RoomScan(double degrees) : lens(roomLens(degrees)) {}
     // Return the timestamp of a newly reconstructed, usable keyframe.
     std::optional<int> read(const robots::Sample<robots::ImuReading>& motion,
-                            const robots::Sample<robots::RgbFrame>* image,
-                            const robots::Sample<robots::LidarScan>* ranges = nullptr);
+                            const robots::Sample<robots::RgbFrame>* image);
     int frames() const { return frameCount; }
     const Discovery& discovery() const { return survey; }
     Viewpoint nextView(std::optional<Viewpoint> start = {}) const;
