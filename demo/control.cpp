@@ -1,7 +1,6 @@
 #include "control.hpp"
 #include "scenarios.hpp"
 #include <algorithm>
-#include <iterator>
 
 namespace demo {
 
@@ -94,37 +93,69 @@ DriveCommand Driver::drive(const Streams& sensors) {
     return {torque, steer};
 }
 
+constexpr double takeoff = 0.4, shutdown = 22.8;
 struct Waypoint { double t; Vec3 p; double yaw; };
+struct Target { Vec3 position, velocity, acceleration; double yaw, yawRate; };
 
-Motors Pilot::fly(const Streams& sensors) {
-    const auto& reading = sensors.latest(imu);
-    state.update(reading);
-    align(state, sensors.latest(camera), quadLens, padMark, pad, markRadius, 0);
-    const double t = double(state.tick) / tickRate;
-    // Stop at each waypoint with zero reference velocity and acceleration.
-    constexpr Waypoint path[] = {
-        {0.4,  quadStart, 0},
-        {3.2,  {pad.x, 0, 1.65}, 0},
-        {7.2,  {1.9, -1.3, 1.45}, 0.45},
-        {10.4, {3.5, 0.6, 1.8}, 1.5},
-        {14.5, {-0.1, 0.8, 1.55}, 3.0},
-        {18.0, {-3.4, -1.15, 1.3}, 4.0},
-        {20.4, {pad.x, 0, 1.1}, 5.4},
-        {22.8, {pad.x, 0, 0.085}, 2*pi}
-    };
-    if (t < path[0].t || t >= path[std::size(path)-1].t) return {};
-    int i = 1;
-    while (path[i].t < t) ++i;
-    const auto& a = path[i-1];
-    const auto& z = path[i];
+// Stop at each waypoint with zero reference velocity and acceleration.
+static Target transit(double t, const Waypoint& a, const Waypoint& z) {
     const double span = z.t - a.t;
     const double u = (t - a.t) / span;
     const double f = u*u*u*(10 + u*(-15 + 6*u));
     const double df = 30*u*u*(1-u)*(1-u) / span;
     const double ddf = 60*u*(1-u)*(1-2*u) / (span*span);
     const Vec3 step = z.p - a.p;
-    const Vec3 error = a.p + f*step - state.position;
-    const Vec3 demand = ddf*step + 4.0*error + 3.1*(df*step - state.velocity) - gravity;
+    return {a.p + f*step, df*step, ddf*step, a.yaw + f*(z.yaw - a.yaw), df*(z.yaw - a.yaw)};
+}
+
+static Target roomCircuit(double t) {
+    constexpr Waypoint start{3.2, {roomPad.x, 0, 2.0}, 0};
+    constexpr Waypoint end{20.0, start.p, 2*pi};
+    if (t <= start.t) return transit(t, {takeoff, roomStart, 0}, start);
+    if (t >= end.t) return transit(t, end, {shutdown, {roomPad.x, 0, 0.085}, 2*pi});
+
+    // Integrate a smooth ramp up to cruising angular speed. Mirror it at
+    // the end so the ellipse closes over the launch pad at rest.
+    constexpr double ramp = 1.8, cruise = 2*pi / (end.t - start.t - ramp);
+    const double elapsed = std::min(t - start.t, end.t - t);
+    const double sign = t - start.t < end.t - t ? 1 : -1;
+    const double u = std::min(elapsed/ramp, 1.0);
+    const double w = cruise*u*u*(3-2*u);
+    const double alpha = sign*cruise*6*u*(1-u)/ramp;
+    const double angle = sign*cruise*(elapsed < ramp ? ramp*u*u*u*(1-0.5*u) : elapsed - ramp/2);
+    const double c = std::cos(angle), s = std::sin(angle);
+    const Vec3 radial{roomPad.x*c, -1.85*s, 0};
+    const Vec3 tangent{-roomPad.x*s, -1.85*c, 0};
+    // The heading toward the room's center differs from the ellipse angle.
+    return {{radial.x, radial.y, start.p.z}, w*tangent, alpha*tangent - w*w*radial,
+            std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
+}
+
+static Target courseFlight(double t) {
+    constexpr Waypoint path[] = {
+        {takeoff, quadStart, 0},
+        {3.2,  {pad.x, 0, 1.65}, 0},
+        {7.2,  {1.9, -1.3, 1.45}, 0.45},
+        {10.4, {3.5, 0.6, 1.8}, 1.5},
+        {14.5, {-0.1, 0.8, 1.55}, 3.0},
+        {18.0, {-3.4, -1.15, 1.3}, 4.0},
+        {20.4, {pad.x, 0, 1.1}, 5.4},
+        {shutdown, {pad.x, 0, 0.085}, 2*pi}
+    };
+    int i = 1;
+    while (path[i].t < t) ++i;
+    return transit(t, path[i-1], path[i]);
+}
+
+Motors Pilot::fly(const Streams& sensors) {
+    const auto& reading = sensors.latest(imu);
+    state.update(reading);
+    align(state, sensors.latest(camera), lens, padMark, room ? roomPad : pad, markRadius, 0);
+    const double t = double(state.tick) / tickRate;
+    if (t < takeoff || t >= shutdown) return {};
+    const Target aim = room ? roomCircuit(t) : courseFlight(t);
+    const Vec3 demand = aim.acceleration + 4.0*(aim.position - state.position)
+                        + 3.1*(aim.velocity - state.velocity) - gravity;
 
     // Tilt the thrust axis to control horizontal acceleration. Differential
     // thrust controls roll/pitch and counter-rotating pairs control yaw.
@@ -132,10 +163,9 @@ Motors Pilot::fly(const Streams& sensors) {
     const Vec3 local = q.inverseRotate(demand);
     const Vec3 rate = reading.value.angularRate;
     const Vec3 front = q.rotate({1,0,0});
-    const double yaw = a.yaw + f*(z.yaw - a.yaw);
-    const double headingError = std::remainder(yaw - std::atan2(front.y, front.x), 2*pi);
+    const double headingError = std::remainder(aim.yaw - std::atan2(front.y, front.x), 2*pi);
     Vec3 moment = 6.5*cross({0,0,1}, normalized(local)) - 1.06*rate;
-    moment.z = 0.45*headingError + 0.35*(df*(z.yaw - a.yaw) - rate.z);
+    moment.z = 0.45*headingError + 0.35*(aim.yawRate - rate.z);
     const double collective = local.z * Quadcopter::mass;
     Motors command;
     for (int j = 0; j < 4; ++j) {

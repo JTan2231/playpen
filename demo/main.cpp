@@ -1,10 +1,13 @@
 #include "render.hpp"
 #include "window.hpp"
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,9 +41,28 @@ int headless(int runs) {
     return 0;
 }
 
-// Use the same checkpoints for every scenario, including the full run
+int roomReport(const Scenario* preset) {
+    Scene s(preset);
+    const auto& room = *preset->room;
+    double peak = 0, travel = 0;
+    while (s.ticks < Scene::duration*Scene::hz) {
+        const auto previous = s.drone().position;
+        s.step();
+        peak = std::max(peak,s.drone().position.z);
+        travel += sim::length(s.drone().position - previous);
+    }
+    std::printf("Room circuit: seed %u, %zu boxes, camera %g deg down\n"
+                "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n",
+                room.seed, s.world.obstacles.size()-Room::firstBox, room.cameraAngle, travel, peak,
+                sim::length(s.drone().position - roomStart));
+    return 0;
+}
+
+// Use the same checkpoints for every fault, including the full run
 // after the excerpt shown in the reel.
 int report(const Cases& cases) {
+    if (!cases.front()) return headless(1);
+    if (cases.front()->room) return roomReport(cases.front());
     std::puts("            Rover course (m)    Quad tilt     Quad center Z (m)    Rover at 24 s"
               "\nCase          2 s      8 s       3.75 s         4 s      8 s       course   speed");
     for (const auto* preset : cases) {
@@ -64,11 +86,12 @@ int report(const Cases& cases) {
 // The reference advances in an independent world, so it cannot collide
 // with the real robots. Ordinary demo playback only steps one world.
 struct Playback {
-    Scene scene, healthy;
-    bool compare;
+    Scene scene;
+    std::optional<Scene> healthy;
     int stop;
 
-    Playback(const Scenario* preset, bool reel) : scene(preset), compare(preset && preset->hasFault()) {
+    Playback(const Scenario* preset, bool reel) : scene(preset) {
+        if (preset && preset->hasFault()) healthy.emplace();
         constexpr int clip = 8 * Scene::hz;
         const int end = Scene::duration * Scene::hz;
         stop = reel && preset->quadStart < clip ? clip : end;
@@ -78,12 +101,12 @@ struct Playback {
     void advance(int ticks) {
         for (int i = 0; i < ticks; ++i) {
             scene.step();
-            if (compare) healthy.step();
+            if (healthy) healthy->step();
         }
     }
 
     const Color* frame(Renderer& renderer) const {
-        return renderer.frame(scene, compare ? &healthy : nullptr);
+        return renderer.frame(scene, healthy ? &*healthy : nullptr);
     }
 };
 
@@ -108,6 +131,10 @@ int snapshot(double time, const Scenario* preset) {
 
 int cameraSnapshot(double time, const Scenario* preset, bool rover) {
     Scene scene(preset);
+    if (rover && !scene.hasRover()) {
+        std::fprintf(stderr,"The room scenario only has a quadcopter. Use --camera quad.\n");
+        return 1;
+    }
     const int tick = std::lround(time*Scene::hz);
     while (scene.ticks < tick) scene.step();
     const auto& sensors = rover ? scene.rover.sensors : scene.quad.sensors;
@@ -143,14 +170,19 @@ void terminal(const Color* pixels, const Scene& scene) {
         }
         out += "\033[0m\r\n";
     }
-    std::snprintf(buf,sizeof buf,"%4.1f s   Rover %.2f m/s   Drone %.2f m   Ctrl+C to exit",
-                  scene.time(),sim::length(scene.car().velocity),
-                  std::max(0.0,scene.drone().position.z-scene.drone().half.z));
-    if (const auto* p = scene.scenario) {
+    const auto* p = scene.scenario;
+    if (!scene.hasRover()) {
+        std::snprintf(buf,sizeof buf,"%5.2f s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
+                      scene.time(),scene.drone().position.z,p->room->cameraAngle,p->room->seed);
+    } else if (p) {
         std::snprintf(buf,sizeof buf,"%5.2f s  %-27s Rover %.2f m/s%s  Quad %.2f m%s",
                       scene.time(),p->title,sim::length(scene.car().velocity),
                       p->active(scene.ticks,p->roverStart) ? " *" : "  ",scene.drone().position.z,
                       p->active(scene.ticks,p->quadStart) ? " *" : "  ");
+    } else {
+        std::snprintf(buf,sizeof buf,"%4.1f s   Rover %.2f m/s   Drone %.2f m   Ctrl+C to exit",
+                      scene.time(),sim::length(scene.car().velocity),
+                      std::max(0.0,scene.drone().position.z-scene.drone().half.z));
     }
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
     std::fputs(out.c_str(),stdout);
@@ -163,7 +195,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
 #if defined(__unix__) || defined(__APPLE__)
         if (!isatty(STDOUT_FILENO)) {
             std::fprintf(stderr,"No local display or terminal. Running headless.\n");
-            return cases.front() ? report(cases) : headless(1);
+            return report(cases);
         }
 #endif
         useTerminal = true;
@@ -194,6 +226,41 @@ int play(bool useTerminal, bool once, const Cases& cases) {
     if (useTerminal) std::fputs("\033[0m\033[?25h\033[?1049l",stdout);
     return 0;
 }
+
+bool roomOptions(Room& room, int& argc, char**& argv) {
+    bool seeded = false, angled = false;
+    while (argc > 1) {
+        const bool seed = !std::strcmp(argv[1],"--seed");
+        if (!seed && std::strcmp(argv[1],"--camera-angle")) break;
+        const char* value = argc > 2 ? argv[2] : "";
+        if (seed) {
+            const auto* end = value + std::strlen(value);
+            const auto parsed = std::from_chars(value,end,room.seed);
+            if (seeded || parsed.ec != std::errc{} || parsed.ptr != end) {
+                std::fprintf(stderr,"Expected one --seed from 0 to 4294967295.\n");
+                return false;
+            }
+            seeded = true;
+        } else {
+            char* end;
+            const double angle = std::strtod(value,&end);
+            if (angled || end == value || *end || !(angle >= 0 && angle <= 90)) {
+                std::fprintf(stderr,"Expected one --camera-angle from 0 to 90 degrees.\n");
+                return false;
+            }
+            room.cameraAngle = angle;
+            angled = true;
+        }
+        argv += 2;
+        argc -= 2;
+    }
+    // Choose once per invocation. A loop or snapshot with the same
+    // seed sees the same room, regardless of any angle override.
+    if (!seeded) room.seed = std::random_device{}();
+    if (!angled) room.cameraAngle = (std::mt19937(~room.seed)() % 901) / 10.0;
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -202,9 +269,11 @@ int main(int argc, char** argv) {
     const bool reel = option("--faults") || sensorReel;
     Cases cases;
     const Scenario* preset = nullptr;
+    Scenario configured{};
     if (reel) {
         // Each reel starts with the same healthy reference.
         for (const auto& entry : scenarios) {
+            if (entry.room) continue;
             const bool sensor = entry.sensor != SensorFault::none;
             if (!entry.hasFault() || sensor == sensorReel) cases.push_back(&entry);
         }
@@ -217,11 +286,16 @@ int main(int argc, char** argv) {
         }
         argv += 2;
         argc -= 2;
+        if (preset->room) {
+            configured = *preset;
+            preset = &configured;
+            if (!roomOptions(*configured.room,argc,argv)) return 1;
+        }
     }
     if (!reel) cases.push_back(preset);
     if (argc == 1 || (argc == 2 && (option("--once") || option("--terminal"))))
         return play(option("--terminal"),option("--once"),cases);
-    if (argc == 2 && option("--headless")) return reel || preset ? report(cases) : headless(1);
+    if (argc == 2 && option("--headless")) return report(cases);
     if (!reel && (argc == 3 || (argc == 4 && option("--camera")))) {
         const char* number = argv[argc-1];
         char* end;
@@ -243,6 +317,8 @@ int main(int argc, char** argv) {
               "       ./playpen --sensors [--once | --terminal | --headless]\n"
               "       ./playpen --scenario NAME [--once | --terminal | --headless | --frame seconds]\n"
               "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
+              "Room only: add [--seed N] [--camera-angle degrees] after --scenario room.\n"
+              "Both default to random. 0 looks forward, 90 looks straight down. Only --camera quad is available.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);

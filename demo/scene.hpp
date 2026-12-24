@@ -2,6 +2,7 @@
 
 #include "control.hpp"
 #include "scenarios.hpp"
+#include <cassert>
 
 namespace demo {
 
@@ -19,8 +20,9 @@ struct Scene {
 
     explicit Scene(const Scenario* scenario = nullptr);
     double time() const { return ticks * dt; }
-    const sim::Body& car() const { return world.bodies[0]; }
-    const sim::Body& drone() const { return world.bodies[1]; }
+    bool hasRover() const { return !scenario || !scenario->room; }
+    const sim::Body& car() const { assert(hasRover()); return world.bodies.front(); }
+    const sim::Body& drone() const { return world.bodies[quadIndex()]; }
     double tiltDegrees() const {
         const double up = drone().orientation.rotate({0,0,1}).z;
         return std::acos(std::clamp(up,-1.0,1.0))*180/sim::pi;
@@ -30,6 +32,7 @@ struct Scene {
 private:
     Driver driver;
     Pilot pilot;
+    std::size_t quadIndex() const { return hasRover() ? 1 : 0; }
     void sampleSensors();
 };
 

@@ -88,7 +88,8 @@ RgbFrame Camera::operator()(const SensorInput& input) const {
               q.rotate({0,-1,0}), q.rotate({0,0,-1})};
     for (std::size_t i = 0; i < world.obstacles.size(); ++i) {
         const Box& obstacle = world.obstacles[i];
-        view.box(obstacle.center, obstacle.half, {}, {0x8b9cae,0x738698,0xc1cfdc},
+        constexpr std::array<Color,3> gray{0x8b9cae,0x738698,0xc1cfdc};
+        view.box(obstacle.center, obstacle.half, {}, obstacleColors ? obstacleColors(i) : gray,
                  i == 0 ? floorPaint : nullptr);
     }
     for (std::size_t i = 0; i < world.bodies.size(); ++i) {

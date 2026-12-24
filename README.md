@@ -17,6 +17,7 @@ The demo loops. Press **Q** or **Escape** in the window, or **Ctrl+C** in the te
 | `make` | Build `./playpen` |
 | `make faults` | Play the healthy run and seven motor fault cases once |
 | `make sensors` | Play the healthy run and five sensor fault cases once |
+| `make room` | Fly the quadcopter alone through one circuit of a randomly cluttered room |
 | `./playpen --once` | Play one cycle and exit |
 | `./playpen --terminal` | Force the lower-resolution ANSI true-color view |
 | `./playpen --frame 10 > shot.ppm` | Render the scene at 10 seconds to a binary PPM |
@@ -26,6 +27,19 @@ The demo loops. Press **Q** or **Escape** in the window, or **Ctrl+C** in the te
 | `make clean` | Remove the executable and build products |
 
 The Linux window uses a local X11 or XWayland display directly over a Unix socket. It supports little-endian hosts with a 24-bit display and 32-bit pixel storage. If the window is unavailable, the demo uses the terminal. On Unix with neither a window nor an interactive terminal, it runs headless.
+
+## Quadcopter room circuit
+
+`./playpen --scenario room` loops a 24 s flight. The quadcopter takes off, flies one ellipse at a center height of 2 m while facing inward, then lands on the same pad. Boxes vary in size and placement. The generator keeps the pad clear and all boxes below 1.4 m so the flight can follow a fixed path. The overview cuts away the ceiling and two walls. All four walls and the ceiling are still present in the physics and the live 15 Hz camera view.
+
+Each launch picks a random seed and a fixed camera angle. Use `--seed` to replay the same room and angle, or add `--camera-angle` to change the view while keeping the boxes in place. Angles are relative to the quadcopter body, from 0° forward to 90° straight down. Put these options before the playback or capture command.
+
+```sh
+./playpen --scenario room --seed 42 --camera-angle 35 --once
+./playpen --scenario room --seed 42 --camera-angle 35 --camera quad 8 > onboard.ppm
+./playpen --scenario room --seed 42 --camera-angle 90 --frame 8 > overview.ppm
+./playpen --scenario room --headless
+```
 
 ## Sensor scenarios
 

@@ -62,6 +62,48 @@ inline void telemetry(Color* image, const Scene& scene) {
 
     rect(0,560,width,80,0x0e1722);
     rect(0,560,width,1,rule);
+    if (!scene.hasRover()) {
+        const auto& room = *preset->room;
+        std::snprintf(number,sizeof number,"SEED %u",room.seed);
+        text(image,420,25,number,muted);
+        std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
+        text(image,624,25,number,muted);
+
+        // Enlarge the latest on-board image with no additional rendering.
+        const auto& view = scene.quad.sensors.latest(camera).value;
+        constexpr int x = 738, y = 202, zoom = 4;
+        text(image,x,y-29,"QUAD CAMERA",aqua);
+        std::snprintf(number,sizeof number,"%d HZ",tickRate/framePeriod);
+        text(image,x+196,y-29,number,muted);
+        rect(x-2,y-2,zoom*view.width+4,zoom*view.height+4,rule);
+        for (int j = 0; j < view.height; ++j)
+            for (int i = 0; i < view.width; ++i)
+                rect(x+zoom*i,y+zoom*j,zoom,zoom,view.pixel(i,j));
+        text(image,x,411,"MOUNT",muted);
+        std::snprintf(number,sizeof number,"%4.1f DEG DOWN",room.cameraAngle);
+        text(image,x+100,411,number,light);
+
+        rect(28,584,4,32,aqua);
+        text(image,46,593,"QUADCOPTER",aqua);
+        auto reading = [&](int x, const char* label, const char* format, double value) {
+            text(image,x,580,label,muted,1);
+            std::snprintf(number,sizeof number,format,value);
+            text(image,x,598,number,light);
+        };
+        reading(226,"SPEED","%.2f M/S",sim::length(scene.drone().velocity));
+        reading(402,"CENTER Z","%.2f M",scene.drone().position.z);
+        reading(574,"TILT","%.1f DEG",scene.tiltDegrees());
+        double rpm = 0;
+        for (int i = 0; i < 4; ++i) {
+            const double w = scene.quad.speed[i];
+            rpm += 0.25*w*30/sim::pi;
+            const int h = int(w*36/robots::Quadcopter::maxSpeed);
+            rect(912+23*i,582,12,36,rule);
+            rect(912+23*i,618-h,12,h,aqua);
+        }
+        reading(758,"ROTORS","%.0f RPM",rpm);
+        return;
+    }
     rect(512,576,1,48,rule);
     for (int side = 0; side < 2; ++side) {
         const int x = 28 + 512*side;

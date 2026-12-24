@@ -10,6 +10,7 @@ constexpr double startLine = 1.45;
 constexpr double bend = 2.05, straight = 4.8;
 constexpr double lap = 2*straight + 2*sim::pi*bend;
 constexpr sim::Vec3 pad{-2.35, 0, 0};
+constexpr sim::Vec3 roomPad{-3.4, 0, 0};
 constexpr std::uint32_t centerDash = 0xe2eaee, padMark = 0x08dfcd;
 constexpr double markRadius = 0.69;
 sim::Vec3 course(double distance);
@@ -25,6 +26,7 @@ inline const robots::CameraMount quadLens{{0,0.04,-0.06}, sim::Quat::axisAngle({
 inline const sim::Vec3 roverStart = course(startLine) +
     sim::Vec3{robots::Rover::axle, 0, robots::Rover::rideHeight};
 constexpr sim::Vec3 quadStart{pad.x, pad.y, robots::Quadcopter::halfHeight};
+constexpr sim::Vec3 roomStart{roomPad.x, roomPad.y, robots::Quadcopter::halfHeight};
 
 struct Estimate {
     sim::Vec3 position, velocity{};
@@ -45,7 +47,12 @@ struct Driver {
 };
 
 struct Pilot {
-    Estimate state{quadStart};
+    Estimate state;
+    bool room;
+    robots::CameraMount lens;
+
+    Pilot(bool room = false, robots::CameraMount lens = quadLens)
+        : state{room ? roomStart : quadStart}, room(room), lens(lens) {}
     robots::Motors fly(const robots::Streams& sensors);
 };
 

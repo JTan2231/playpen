@@ -26,9 +26,11 @@ struct CameraMount {
 
 struct Camera {
     CameraMount mount;
-    // Optional 0xRRGGBB colors for obstacle zero's top and for other bodies.
+    // Optional 0xRRGGBB colors for obstacle zero's top, other bodies,
+    // and obstacle faces perpendicular to X, Y and Z respectively.
     std::uint32_t (*floorPaint)(double x, double y) = nullptr;
     std::uint32_t (*bodyColor)(std::size_t index) = nullptr;
+    std::array<std::uint32_t,3> (*obstacleColors)(std::size_t index) = nullptr;
 
     // Ray through the pixel center in camera axes, 90 degree horizontal FOV.
     static sim::Vec3 ray(int x, int y) {

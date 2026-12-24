@@ -12,8 +12,7 @@ using sim::Quat;
 using Color = std::uint32_t;
 
 constexpr int width = 1024, height = 640;
-constexpr int pitch = 2*width, originY = 606;
-constexpr double scale = 74;
+constexpr int pitch = 2*width;
 constexpr double ca = 0.9659258263, sa = 0.2588190451;
 constexpr double ce = 0.7547095802, se = 0.6560590290;
 constexpr Vec3 eye{sa*ce, -ca*ce, se};
@@ -30,16 +29,18 @@ inline Color shade(Color c, Vec3 normal) {
     return light <= 1 ? mix(0,c,light) : mix(c,0xffffff,light-1);
 }
 
-// Fixed orthographic camera, two samples per axis.
-inline Vec3 project(Vec3 p) {
-    return {width + 2*scale*(ca*p.x + sa*p.y),
-            originY + 2*scale*(se*(sa*p.x - ca*p.y) - ce*p.z), dot(p,eye)};
-}
-
 struct Sample { Color rgb; float depth; };
 
 struct Raster {
     std::vector<Sample> samples = std::vector<Sample>(pitch * height*2);
+    int originX = width, originY = 606;
+    double scale = 74;
+
+    // Orthographic camera, two samples per axis.
+    Vec3 project(Vec3 p) const {
+        return {originX + 2*scale*(ca*p.x + sa*p.y),
+                originY + 2*scale*(se*(sa*p.x - ca*p.y) - ce*p.z), dot(p,eye)};
+    }
 
     // Scanline interpolation of screen-space triangles, including depth.
     void triangle(Vec3 a, Vec3 b, Vec3 c, Color color, double opacity = 1) {

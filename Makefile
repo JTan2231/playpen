@@ -7,9 +7,9 @@ VEHICLES = $(PHYSICS) build/robots/vehicles.o
 SCENE = $(VEHICLES) build/robots/camera.o build/demo/control.o build/demo/scene.o
 DEMO = $(SCENE) build/demo/render.o build/demo/window.o build/demo/main.o
 TESTS = build/tests/contacts build/tests/vehicles build/tests/streams build/tests/camera \
-        build/tests/scene build/tests/faults build/tests/sensors
+        build/tests/scene build/tests/faults build/tests/sensors build/tests/room
 
-.PHONY: all run faults sensors test bench clean
+.PHONY: all run faults sensors room test bench clean
 all: playpen
 
 playpen: $(DEMO)
@@ -28,6 +28,9 @@ faults: playpen
 sensors: playpen
 	./playpen --sensors --once
 
+room: playpen
+	./playpen --scenario room --once
+
 test: $(TESTS)
 	@for t in $^; do ./$$t || exit 1; done
 
@@ -36,6 +39,7 @@ build/tests/vehicles: build/tests/vehicles.o $(VEHICLES)
 build/tests/streams: build/tests/streams.o
 build/tests/camera: build/tests/camera.o build/robots/camera.o
 build/tests/scene: build/tests/scene.o $(SCENE) build/demo/render.o
+build/tests/room: build/tests/room.o $(SCENE) build/demo/render.o
 build/tests/faults: build/tests/faults.o $(SCENE)
 build/tests/sensors: build/tests/sensors.o $(SCENE)
 $(TESTS):

@@ -2,7 +2,9 @@
 
 #include "../robots/vehicles.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <optional>
 
 namespace demo {
 
@@ -11,6 +13,12 @@ inline constexpr int framePeriod = tickRate / 15;
 constexpr int ticksAt(int ms) { return (ms * tickRate + 500) / 1000; }
 
 enum class SensorFault { none, noise, spikes, bias, offline };
+
+struct Room {
+    std::uint32_t seed = 1;
+    double cameraAngle = 45; // Degrees down from body forward.
+    static constexpr std::size_t firstBox = 6; // Floor, four walls, ceiling, then clutter.
+};
 
 // Both robots use FL, FR, RL, RR motor order. Sensor faults leave the
 // motor mask empty and affect the observations sent to the controllers.
@@ -21,6 +29,7 @@ struct Scenario {
     double gain;
     int roverStart, quadStart, duration = 0; // zero lasts to the end
     SensorFault sensor = SensorFault::none;
+    std::optional<Room> room = std::nullopt;
 
     bool hasFault() const { return mask || sensor != SensorFault::none; }
     bool affected(int i) const { return mask & (1u << i); }
@@ -60,7 +69,8 @@ inline constexpr Scenario scenarios[] = {
     sensorCase("spiky",   "SENSOR SPIKES EVERY SECOND", SensorFault::spikes, ticksAt(2000), framePeriod),
     sensorCase("bias",    "CONSTANT IMU BIAS", SensorFault::bias),
     sensorCase("dropout", "SENSORS OFF FOR 400 MS", SensorFault::offline, outage, ticksAt(400)),
-    sensorCase("offline", "SENSORS OFFLINE", SensorFault::offline, outage)
+    sensorCase("offline", "SENSORS OFFLINE", SensorFault::offline, outage),
+    {"room", "ROOM CIRCUIT", 0, 1, 0, 0, 0, SensorFault::none, Room{}}
 };
 
 inline const Scenario* findScenario(const char* id) {
