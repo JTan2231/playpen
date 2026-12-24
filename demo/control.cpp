@@ -146,41 +146,56 @@ static Target courseFlight(double t) {
     return transit(t, path[i-1], path[i]);
 }
 
+// A new leg starts at rest. Commit to one destination until the next
+// boundary, so late packets cannot redirect a turn or interrupt landing.
+void Pilot::nextLeg(const std::optional<ScanHint>& hint) {
+    const bool fresh = hint && hint->tick <= state.tick && state.tick-hint->tick < hintLifetime;
+    const bool end = state.tick == descentTick();
+    from = to;
+    if (fresh && (end ? hint->action == ScanAction::extend && passes < maxPasses
+                      : hint->action == ScanAction::survey)) {
+        if (end) ++passes;
+        to = hint->target;
+        for (int i = 0; i < 3; ++i)
+            to.position[i] = std::clamp(to.position[i],surveyMin[i],surveyMax[i]);
+        const Vec3 step = to.position-from.position;
+        if (length(step) > maxStep) to.position = from.position + maxStep*normalized(step);
+        const double turn = std::remainder(to.yaw-from.yaw,2*pi);
+        to.yaw = from.yaw + std::clamp(turn,-maxTurn,maxTurn);
+        return;
+    }
+
+    // Missing guidance also ends the search. The baseline already ends
+    // over the pad. From anywhere else, return at altitude before descent.
+    landingCommand = fresh && hint->action == ScanAction::land;
+    if (passes > 1) {
+        returnStart = state.tick;
+        from.yaw = std::remainder(from.yaw,2*pi);
+        to = {};
+    }
+}
+
 Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& image,
                   const std::optional<ScanHint>& hint) {
     const int previousTick = state.tick;
     state.update(reading);
     align(state, image, lens, padMark, room ? Vec3{} : pad, markRadius, 0);
-    const bool fresh = hint && hint->tick <= state.tick && hint->tick > state.tick - tickRate/2;
-    const int elapsed = (orbits-1)*orbitTicks;
-    int phase = state.tick - elapsed;
-    // Decide once over the pad. Keep sensor time monotonic and restart
-    // only the trajectory clock. A late command cannot interrupt descent.
-    if (room && phase == orbitEnd && previousTick < state.tick &&
-        fresh && hint->tick >= elapsed + decisionTick) {
-        if (hint->action == ScanAction::repeat && orbits < maxOrbits) {
-            ++orbits;
-            phase = orbitStart;
-        } else if (hint->action == ScanAction::land) {
-            landingCommand = true;
-        }
-    }
-    const double t = double(phase) / tickRate;
-    if (t < takeoff || t >= shutdown) return {};
-    Target aim = room ? roomCircuit(t) : courseFlight(t);
-    // Only adjust the cruise setpoint. Leave the launch column, horizontal
-    // path and final approach to the local pilot even on a delayed link.
-    if (room) {
-        double yaw = 0;
-        if (phase >= orbitStart && phase < ticksAt(18000) &&
-            fresh && hint->action == ScanAction::survey) {
-            aim.position.z += std::clamp(hint->climb,0.0,1.0);
-            yaw = std::clamp(hint->yaw,-pi/3,pi/3);
-        }
-        // A sudden reversal would saturate the mixer and disturb lift.
-        constexpr double step = (pi/4)/tickRate;
-        yawOffset += std::clamp(yaw-yawOffset,-step,step);
-        aim.yaw += yawOffset;
+    if (room && previousTick < state.tick && returnStart < 0 &&
+        state.tick >= orbitEnd && state.tick <= descentTick() &&
+        (state.tick-orbitEnd)%legTicks == 0)
+        nextLeg(hint);
+
+    Target aim;
+    if (room && state.tick >= orbitEnd && state.tick < descentTick()) {
+        const int span = returnStart >= 0 ? returnTicks : legTicks;
+        const int elapsed = returnStart >= 0 ? state.tick-returnStart : (state.tick-orbitEnd)%legTicks;
+        aim = transit(double(elapsed)/tickRate, {0,from.position,from.yaw},
+                      {double(span)/tickRate,to.position,to.yaw});
+    } else {
+        const int delay = state.tick < orbitEnd ? 0 : descentTick()-orbitEnd;
+        const double t = double(state.tick-delay)/tickRate;
+        if (t < takeoff || t >= shutdown) return {};
+        aim = room ? roomCircuit(t) : courseFlight(t);
     }
     const Vec3 demand = aim.acceleration + 4.0*(aim.position - state.position)
                         + 3.1*(aim.velocity - state.velocity) - gravity;

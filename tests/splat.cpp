@@ -27,7 +27,7 @@ static void stereo(int shift, double depth) {
 
     RoomScan scan(0);
     RoomNetwork network({},0,true);
-    ScanPlan first{};
+    int firstScore = 0, firstTick = -1;
     bool delivered = false;
     for (int tick = 0; tick <= 8*framePeriod; ++tick) {
         sensors.sample({empty,0,tick,1.0/tickRate});
@@ -37,23 +37,29 @@ static void stereo(int shift, double depth) {
         assert(scan.discovery().total() == total);
         assert(scan.frames() == 1 + tick/framePeriod);
         if (tick == 0) assert(scan.splats().empty());
-        if (!first.score && total) first = scan.plan();
+        if (firstTick < 0 && total) {
+            firstTick = tick;
+            firstScore = scan.viewScore();
+            // A proposed move should keep the newly triangulated patch in view.
+            const auto target = scan.nextView();
+            const auto body = sim::Quat::axisAngle({0,0,1},target.yaw);
+            assert(scan.discovery().score(target.position + body.rotate(quadLens.offset),body) > 0);
+        }
 
-        // Replay the same samples through the link. The host should choose
-        // the same view as the direct scan without access to a scene.
+        // The host should score the same surfaces as the direct scan
+        // without access to a scene. Baseline replies are neutral.
         network.step(tick,sensors);
         const auto& hint = network.feedback();
-        if (first.score && hint && hint->tick == first.hint.tick) {
-            assert(hint->yaw == first.hint.yaw && hint->climb == first.hint.climb);
+        if (!delivered && hint && hint->tick == firstTick) {
+            assert(network.stats().discovery == firstScore);
+            assert(hint->target.yaw == 0 && length(hint->target.position-Viewpoint{}.position) == 0);
             delivered = true;
         }
     }
     network.finish();
-    assert(delivered && first.score > scan.plan().score);
+    assert(delivered && firstScore > scan.viewScore());
     assert(network.host().discovery().total() == scan.discovery().total());
-    assert(network.stats().discovery == scan.plan().score);
-    // Mirroring the observations should reverse the turn at four metres.
-    if (depth == 4) assert(first.hint.yaw*shift > 0);
+    assert(network.stats().discovery == scan.viewScore());
     const auto model = scan.splats();
     int red = 0;
     for (const auto& g : model) {

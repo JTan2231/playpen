@@ -24,8 +24,9 @@ struct Scene {
 
     explicit Scene(const Scenario* scenario = nullptr);
     double time() const { return ticks * dt; }
-    int orbits() const { return pilot.orbits; }
-    int endTick() const { return duration*hz + (orbits()-1)*orbitTicks; }
+    int passes() const { return pilot.passes; }
+    bool returning() const { return pilot.returnStart >= 0; }
+    int endTick() const { return duration*hz + pilot.descentTick() - orbitEnd; }
     bool landingCommand() const { return pilot.landingCommand; }
     bool hasRover() const { return !scenario || !scenario->room; }
     const sim::Body& car() const { assert(hasRover()); return world.bodies.front(); }

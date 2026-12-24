@@ -35,8 +35,9 @@ static void routing(WifiSettings wifi, bool getsCamera, bool getsImu) {
     assert(network.stats().feedback == network.host().frames());
     assert(network.feedback().has_value() == (getsCamera && getsImu));
     if (network.feedback()) {
-        assert(network.feedback()->tick == 2*framePeriod);
-        assert(network.feedback()->climb == 0 && network.feedback()->yaw == 0);
+        const auto& hint = *network.feedback();
+        assert(hint.tick == 2*framePeriod && hint.action == ScanAction::survey);
+        assert(length(hint.target.position-Viewpoint{}.position) == 0 && hint.target.yaw == 0);
     }
 }
 
@@ -105,121 +106,146 @@ static void slowLink() {
     }
 }
 
-static void pilotFeedback() {
-    auto sensors = onboard();
-    sim::World empty;
-    for (int second : {2, 8, 20}) {
-        const int tick = second*tickRate;
-        sensors.sample({empty,0,tick,1.0/tickRate});
-        auto fly = [&](std::optional<ScanHint> hint) {
-            Pilot pilot(true);
-            pilot.state.position.z = roomHeight;
-            return pilot.fly(sensors.latest(imu),sensors.latest(camera),hint);
-        };
-        const auto nominal = fly({});
-        const auto fresh = fly(ScanHint{tick-1,1,sim::pi/3});
-        assert((fresh != nominal) == (second == 8)); // No changes during takeoff or landing.
-        assert(fresh == fly(ScanHint{tick-1,10,sim::pi}));
-        assert(nominal == fly(ScanHint{tick+1,1,1}));
-        assert(nominal == fly(ScanHint{tick-tickRate/2,1,1}));
-    }
-}
-
 static void searchDecisions() {
     // Synthetic keyframes span all four quarters of the survey.
-    auto pass = [](OrbitSearch& search, int orbit, int views, int gain) {
-        const int start = orbit*orbitTicks + orbitStart;
+    auto pass = [](SurveySearch& search, int index, int views, int gain) {
+        const int start = index*passTicks + orbitStart;
         for (int i = 0; i < views; ++i) {
             const int tick = start + i*(decisionTick-orbitStart)/views;
             search.observe(tick,gain);
             assert(search.command(tick) == ScanAction::survey);
         }
-        return search.command(orbit*orbitTicks + decisionTick);
+        return search.command(index*passTicks + decisionTick);
     };
-    OrbitSearch search;
+    SurveySearch search;
     search.observe(orbitStart-1,100000); // Takeoff cannot inflate the reference.
-    assert(pass(search,0,48,100) == ScanAction::repeat);
+    assert(pass(search,0,48,100) == ScanAction::extend);
     assert(search.relativeGain() == 1);
     for (int t = decisionTick; t < orbitEnd; t += framePeriod)
-        assert(search.command(t) == ScanAction::repeat);
+        assert(search.command(t) == ScanAction::extend);
     assert(search.history().size() == 1);
     // Fewer usable frames alone don't lower the rate. This pass is
     // still productive despite having less than 5% of the raw samples.
-    assert(pass(search,1,12,10) == ScanAction::repeat);
+    assert(pass(search,1,12,10) == ScanAction::extend);
     assert(search.relativeGain() == 0.1);
     assert(pass(search,2,24,5) == ScanAction::land);
-    assert(search.reason() == OrbitSearch::Stop::diminishing);
-    assert(search.command(orbitEnd+2*orbitTicks) == ScanAction::land);
+    assert(search.reason() == SurveySearch::Stop::diminishing);
+    assert(search.command(orbitEnd+2*passTicks) == ScanAction::land);
 
-    OrbitSearch flat;
-    assert(pass(flat,0,24,1) == ScanAction::repeat);
+    SurveySearch flat;
+    assert(pass(flat,0,24,1) == ScanAction::extend);
     assert(pass(flat,1,24,0) == ScanAction::land);
-    assert(flat.reason() == OrbitSearch::Stop::diminishing);
+    assert(flat.reason() == SurveySearch::Stop::diminishing);
 
-    OrbitSearch early(0.15);
-    assert(pass(early,0,24,100) == ScanAction::repeat);
+    SurveySearch early(0.15);
+    assert(pass(early,0,24,100) == ScanAction::extend);
     assert(pass(early,1,24,10) == ScanAction::land);
-    assert(early.reason() == OrbitSearch::Stop::diminishing);
+    assert(early.reason() == SurveySearch::Stop::diminishing);
 
-    OrbitSearch blank;
+    SurveySearch blank;
     assert(pass(blank,0,24,0) == ScanAction::land);
-    assert(blank.reason() == OrbitSearch::Stop::insufficient && blank.relativeGain() < 0);
+    assert(blank.reason() == SurveySearch::Stop::insufficient && blank.relativeGain() < 0);
 
-    OrbitSearch missing;
-    assert(pass(missing,0,24,1) == ScanAction::repeat);
+    SurveySearch missing;
+    assert(pass(missing,0,24,1) == ScanAction::extend);
     for (int i = 0; i < 30; ++i) missing.observe(orbitEnd+i*framePeriod,0);
-    assert(missing.command(decisionTick+orbitTicks) == ScanAction::land);
-    assert(missing.reason() == OrbitSearch::Stop::insufficient && missing.relativeGain() < 0);
+    assert(missing.command(decisionTick+passTicks) == ScanAction::land);
+    assert(missing.reason() == SurveySearch::Stop::insufficient && missing.relativeGain() < 0);
 
-    OrbitSearch capped;
-    for (int i = 0; i < maxOrbits; ++i)
-        assert(pass(capped,i,24,100) == (i+1 < maxOrbits ? ScanAction::repeat : ScanAction::land));
-    assert(capped.reason() == OrbitSearch::Stop::limit);
+    SurveySearch capped;
+    for (int i = 0; i < maxPasses; ++i)
+        assert(pass(capped,i,24,100) == (i+1 < maxPasses ? ScanAction::extend : ScanAction::land));
+    assert(capped.reason() == SurveySearch::Stop::limit);
 }
 
-static void orbitCommands() {
-    const robots::Sample<robots::RgbFrame> image{0,{}};
-    auto fly = [&](Pilot& pilot, int tick, std::optional<ScanHint> hint = {}) {
-        return pilot.fly({tick,{{0,0,9.81},{}}},image,hint);
-    };
-    auto repeat = [](int tick) { return ScanHint{tick,0,0,ScanAction::repeat}; };
-    for (auto hint : {repeat(orbitEnd-tickRate/2), repeat(orbitEnd+1),
-                      ScanHint{orbitEnd-1,0,0}, ScanHint{decisionTick,0,0,ScanAction::land}}) {
+static robots::Motors fly(Pilot& pilot, int tick, std::optional<ScanHint> hint = {}) {
+    static const robots::Sample<robots::RgbFrame> image{0,{}};
+    return pilot.fly({tick,{{0,0,9.81},{}}},image,hint);
+}
+
+constexpr Viewpoint left{{1.5,1,2.5}}, right{{1.5,-1,2.5}};
+
+static void baseline() {
+    Pilot nominal(true), guided(true);
+    for (int tick : {2*tickRate, 8*tickRate, orbitEnd-1}) {
+        auto action = tick < decisionTick ? ScanAction::survey : ScanAction::extend;
+        assert(fly(nominal,tick) == fly(guided,tick,ScanHint{tick-1,{{1,1,3},1},action}));
+        assert(guided.passes == 1);
+    }
+    fly(guided,orbitEnd,ScanHint{orbitEnd-1,{},ScanAction::land});
+    assert(guided.landingCommand && guided.descentTick() == orbitEnd);
+
+    auto extend = [](int tick) { return ScanHint{tick,left,ScanAction::extend}; };
+    for (auto hint : {extend(orbitEnd-hintLifetime), extend(orbitEnd+1),
+                      ScanHint{orbitEnd-1,left}, ScanHint{decisionTick,{},ScanAction::land}}) {
         Pilot pilot(true);
         fly(pilot,orbitEnd,hint);
-        assert(pilot.orbits == 1 && !pilot.landingCommand);
+        assert(pilot.passes == 1 && !pilot.landingCommand);
     }
     Pilot fallback(true);
     fly(fallback,orbitEnd);
-    fly(fallback,orbitEnd,repeat(orbitEnd-1)); // Same sample cannot reopen the decision.
-    fly(fallback,orbitEnd+1,repeat(orbitEnd));
-    assert(fallback.orbits == 1 && !fallback.landingCommand);
+    fly(fallback,orbitEnd,extend(orbitEnd-1)); // Same sample cannot reopen the decision.
+    fly(fallback,orbitEnd+1,extend(orbitEnd));
+    assert(fallback.passes == 1 && !fallback.landingCommand);
+    Pilot course;
+    fly(course,orbitEnd,extend(orbitEnd-1));
+    assert(course.passes == 1 && !course.landingCommand);
+}
 
+static void pilotFeedback() {
+    Pilot pilot(true), mirrored(true);
+    fly(pilot,orbitEnd,ScanHint{orbitEnd-hintLifetime+1,left,ScanAction::extend});
+    fly(mirrored,orbitEnd,ScanHint{orbitEnd-1,right,ScanAction::extend});
+    assert(pilot.passes == 2 && length(pilot.to.position-left.position) == 0);
+    // Only the horizontal destination differs. A mid-leg hint cannot redirect the pilot.
+    const int middle = orbitEnd + legTicks/2, next = orbitEnd + legTicks;
+    Pilot committed = pilot;
+    const auto motors = fly(pilot,middle,ScanHint{middle-1,right});
+    assert(motors == fly(committed,middle) && motors != fly(mirrored,middle));
+    fly(pilot,next,ScanHint{next-1,right});
+    assert(length(pilot.from.position-left.position) == 0 && length(pilot.to.position-right.position) == 0);
+    assert(pilot.passes == 2 && pilot.returnStart < 0);
+
+    const int lost = next + legTicks;
+    auto checkLoss = [&](std::optional<ScanHint> hint) {
+        Pilot offline = pilot;
+        fly(offline,lost,hint);
+        assert(!offline.landingCommand && offline.returnStart == lost);
+        assert(length(offline.from.position-right.position) == 0);
+        assert(length(offline.to.position-Viewpoint{}.position) == 0);
+        fly(offline,lost+legTicks,ScanHint{lost+legTicks-1,left});
+        assert(offline.returnStart == lost && offline.descentTick() == lost+returnTicks);
+        assert(length(offline.to.position-Viewpoint{}.position) == 0);
+    };
+    checkLoss({});
+    checkLoss(ScanHint{lost-hintLifetime,left});
+    checkLoss(ScanHint{lost+1,left});
+
+    const int end = orbitEnd + passTicks;
+    fly(pilot,end,ScanHint{end-1,{},ScanAction::land});
+    fly(pilot,end+1,ScanHint{end,left,ScanAction::extend});
+    assert(pilot.passes == 2 && pilot.landingCommand && pilot.returnStart == end);
+}
+
+static void pilotLimits() {
     Pilot pilot(true);
-    fly(pilot,orbitEnd-1,repeat(orbitEnd-2));
-    assert(pilot.orbits == 1);
-    fly(pilot,orbitEnd,repeat(orbitEnd-tickRate/2+1));
-    assert(pilot.orbits == 2 && !pilot.landingCommand);
-    // The new orbit has its own cruise window, with absolute sensor timestamps.
-    const int cruise = orbitTicks + ticksAt(8000);
-    Pilot nominal = pilot;
-    const auto guided = fly(pilot,cruise,ScanHint{cruise-1,1,sim::pi/3});
-    assert(guided != fly(nominal,cruise));
-    const int end = orbitEnd + orbitTicks;
-    fly(pilot,end,ScanHint{end-1,0,0,ScanAction::land});
-    fly(pilot,end+1,repeat(end));
-    assert(pilot.orbits == 2 && pilot.landingCommand);
+    fly(pilot,orbitEnd,ScanHint{orbitEnd-1,{{-10,-10,-10},2},ScanAction::extend});
+    assert(length(pilot.to.position-surveyMin) == 0 && pilot.to.yaw == maxTurn);
+    for (int i = 1; i <= 4; ++i) {
+        const int tick = orbitEnd + i*legTicks;
+        fly(pilot,tick,ScanHint{tick-1,{{10,10,10},-2}});
+        assert(length(pilot.to.position-pilot.from.position) <= maxStep + 1e-9);
+        assert(std::abs(pilot.to.yaw-pilot.from.yaw) <= maxTurn + 1e-9);
+    }
+    assert(length(pilot.to.position-surveyMax) == 0);
 
     Pilot capped(true);
-    for (int i = 0; i < maxOrbits; ++i) {
-        const int tick = orbitEnd + i*orbitTicks;
-        fly(capped,tick,repeat(tick-1));
-        assert(capped.orbits == std::min(i+2,maxOrbits));
+    for (int i = 0; i < maxPasses; ++i) {
+        const int tick = orbitEnd + i*passTicks;
+        fly(capped,tick,ScanHint{tick-1,left,ScanAction::extend});
+        assert(capped.passes == std::min(i+2,maxPasses));
     }
-    assert(!capped.landingCommand);
-    Pilot course;
-    fly(course,orbitEnd,repeat(orbitEnd-1));
-    assert(course.orbits == 1 && !course.landingCommand);
+    assert(!capped.landingCommand && capped.returnStart == orbitEnd+(maxPasses-1)*passTicks);
 }
 
 int main() {
@@ -232,8 +258,9 @@ int main() {
     pairing();
     roundTrip();
     slowLink();
-    pilotFeedback();
     searchDecisions();
-    orbitCommands();
+    baseline();
+    pilotFeedback();
+    pilotLimits();
     std::puts("Wi-Fi stream and scan node tests passed");
 }

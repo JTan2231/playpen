@@ -40,6 +40,24 @@ inline void preview(Color* image, const robots::RgbFrame& view, int x, int y, in
     }
 }
 
+// The guided flight can end after any pass, so show progress within the current phase.
+struct SurveyPhase {
+    char label[24];
+    double progress;
+};
+
+inline SurveyPhase surveyPhase(const Scene& scene) {
+    if (scene.ticks < orbitStart) return {"TAKEOFF",double(scene.ticks)/orbitStart};
+    constexpr int descent = Scene::duration*Scene::hz - orbitEnd;
+    const int remaining = scene.endTick() - scene.ticks;
+    if (remaining < descent) return {"LANDING",1 - double(remaining)/descent};
+    if (scene.returning()) return {"RETURN",1 - double(remaining-descent)/returnTicks};
+    const int pass = scene.passes()-1;
+    SurveyPhase phase{"BASELINE",double(scene.ticks - orbitStart - pass*passTicks)/passTicks};
+    if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d/%d",pass,maxPasses-1);
+    return phase;
+}
+
 inline void telemetry(Color* image, const Scene& scene, const NetworkStats* network) {
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
@@ -56,7 +74,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
     rect(840,21,1,21,rule);
     const auto* preset = scene.scenario;
     if (preset) {
-        text(image,236,24,preset->title,light);
+        text(image,236,24,preset->room && preset->room->guided ? "ROOM SURVEY" : preset->title,light);
         if (preset->hasFault()) {
             rect(604,26,11,11,0xb8cbff);
             text(image,623,25,"HEALTHY",0xb8cbff);
@@ -68,22 +86,25 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
     text(image,864,25,number,light);
     rect(864,47,130,3,rule);
     double progress = scene.time()/Scene::duration;
-    if (!scene.hasRover() && preset->room->guided)
-        progress = double(scene.ticks - orbitStart - (scene.orbits()-1)*orbitTicks)/orbitTicks;
+    if (!scene.hasRover()) {
+        const auto& room = *preset->room;
+        std::snprintf(number,sizeof number,"SEED %u",room.seed);
+        text(image,room.guided ? 400 : 420,25,number,muted);
+        if (room.guided) {
+            const auto phase = surveyPhase(scene);
+            text(image,604,25,phase.label,muted);
+            progress = phase.progress;
+        } else {
+            std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
+            text(image,624,25,number,muted);
+        }
+    }
     rect(864,47,int(130*std::clamp(progress,0.0,1.0)),3,aqua);
 
     rect(0,560,width,80,0x0e1722);
     rect(0,560,width,1,rule);
     if (!scene.hasRover()) {
         const auto& room = *preset->room;
-        std::snprintf(number,sizeof number,"SEED %u",room.seed);
-        text(image,420,25,number,muted);
-        if (room.guided)
-            std::snprintf(number,sizeof number,"ORBIT %d/%d",scene.orbits(),maxOrbits);
-        else
-            std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
-        text(image,624,25,number,muted);
-
         const auto& view = scene.quad.sensors.latest(camera).value;
         constexpr int x = 738, y = 202, w = 256, h = 192;
         text(image,x,y-29,"ONBOARD CAMERA",aqua);

@@ -242,27 +242,14 @@ bool RoomScan::reconstruct() {
     return usable;
 }
 
-ScanPlan RoomScan::plan() const {
-    ScanPlan best{{pose.frameTick,0,0},0};
-    if (!survey.total()) return best;
+int RoomScan::viewScore() const {
+    return survey.score(pose.position + pose.orientation.rotate(lens.offset),
+                        pose.orientation*lens.rotation);
+}
 
-    // Project each candidate half a second ahead along the estimated
-    // flight path. Include the nominal view and prefer it on ties.
-    const Vec3 ahead = pose.position + 0.5*pose.velocity;
-    const double inward = std::atan2(-ahead.y,roomRadiusX-ahead.x);
-    const double down = -lens.rotation.rotate({1,0,0}).z;
-    const double turn = (pi/3)*std::max(0.25,down*down);
-    const bool overhead = lens.rotation.rotate(robots::Camera::ray(w/2,h/6)).z > 0;
-    const double high = overhead ? 0.6 : 1.0;
-    for (double climb : {0.0,high/2,high}) {
-        for (double yaw : {0.0,-turn,turn}) {
-            const Quat body = Quat::axisAngle({0,0,1},inward+yaw);
-            const Vec3 origin = Vec3{ahead.x,ahead.y,roomHeight+climb} + body.rotate(lens.offset);
-            const int score = survey.score(origin,body*lens.rotation);
-            if (score > best.score) best = {{pose.frameTick,climb,yaw},score};
-        }
-    }
-    return best;
+Viewpoint RoomScan::nextView() const {
+    const Vec3 front = pose.orientation.rotate({1,0,0});
+    return survey.nextView({pose.position,std::atan2(front.y,front.x)},lens);
 }
 
 // Use the same plane support test for online discovery and the final model.

@@ -1,3 +1,4 @@
+#include "hud.hpp"
 #include "network.hpp"
 #include "render.hpp"
 #include "viewer.hpp"
@@ -136,14 +137,15 @@ int roomReport(const Scenario* preset, bool capture = false) {
     const auto& stats = run.network->stats();
     const auto model = host.splats();
     const auto& discovery = host.discovery();
-    std::printf("Room circuit: seed %u, %zu boxes, camera %g deg down\n"
+    std::printf("Room %s: seed %u, %zu boxes, camera %g deg down\n"
                 "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
                 "Wi-Fi: quad network %u, host network %u, %s, %d Mbps, camera %s, IMU %s\n"
                 "Host received: %d RGB frames, %d IMU samples, %d RGB frames dropped on upload\n"
                 "Guidance: %s, %d hints received by quad\n"
-                "Host discovery: %d new surface samples in last keyframe, %zu total, best view score %d\n"
+                "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Room scan: %d RGB frames, %zu Gaussians\n",
-                room.seed, s.world.obstacles.size()-Room::firstBox, room.cameraAngle, travel, peak,
+                room.guided ? "survey" : "circuit",room.seed,s.world.obstacles.size()-Room::firstBox,
+                room.cameraAngle,travel,peak,
                 sim::length(s.drone().position - roomStart),wifi.quadNetwork,wifi.hostNetwork,
                 wifi.connected() ? "connected" : "offline",wifi.mbps,
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
@@ -154,18 +156,26 @@ int roomReport(const Scenario* preset, bool capture = false) {
         const auto& passes = search.history();
         for (std::size_t i = 0; i < passes.size(); ++i) {
             const auto& pass = passes[i];
-            std::printf("Orbit %zu: %d new samples in %d usable keyframes",i+1,pass.samples,pass.keyframes);
-            if (i+1 == passes.size() && search.reason() == OrbitSearch::Stop::insufficient)
+            if (i) std::printf("Search pass %zu",i);
+            else std::printf("Baseline orbit");
+            std::printf(" found %d new samples in %d usable keyframes",pass.samples,pass.keyframes);
+            if (i+1 == passes.size() && search.reason() == SurveySearch::Stop::insufficient)
                 std::puts(", insufficient evidence");
+            else if (!i)
+                std::printf(", %.2f samples per keyframe\n",pass.rate());
             else
-                std::printf(", %.2f%% of first orbit's rate\n",100*pass.rate()/passes.front().rate());
+                std::printf(", %.2f%% of baseline rate\n",100*pass.rate()/passes.front().rate());
         }
         const char* reason = !s.landingCommand() ? "no fresh host command"
-                           : search.reason() == OrbitSearch::Stop::diminishing ? "diminishing returns"
-                           : search.reason() == OrbitSearch::Stop::limit ? "orbit limit"
+                           : search.reason() == SurveySearch::Stop::diminishing ? "diminishing returns"
+                           : search.reason() == SurveySearch::Stop::limit ? "search pass limit"
                            : "insufficient evidence";
-        std::printf("Search ended: %s after %d orbit%s, %.1f s flight, cutoff %g%%\n",
-                    reason,s.orbits(),s.orbits() == 1 ? "" : "s",s.time(),100*room.minGain);
+        const int count = s.passes()-1;
+        std::printf("Search ended after %d adaptive pass%s (%s, cutoff %g%%)\n",
+                    count,count == 1 ? "" : "es",reason,100*room.minGain);
+        std::printf("Total flight %.1f s",s.time());
+        if (s.returning()) std::printf(", including %.1f s to return to the pad",returnTicks*Scene::dt);
+        std::putchar('\n');
     }
     return 0;
 }
@@ -244,7 +254,11 @@ void terminal(const Color* pixels, const Scene& scene) {
         out += "\033[0m\r\n";
     }
     const auto* p = scene.scenario;
-    if (!scene.hasRover()) {
+    if (!scene.hasRover() && p->room->guided) {
+        const auto phase = surveyPhase(scene);
+        std::snprintf(buf,sizeof buf,"%5.2f s  %-10s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
+                      scene.time(),phase.label,scene.drone().position.z,p->room->cameraAngle,p->room->seed);
+    } else if (!scene.hasRover()) {
         std::snprintf(buf,sizeof buf,"%5.2f s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
                       scene.time(),scene.drone().position.z,p->room->cameraAngle,p->room->seed);
     } else if (p) {
@@ -427,7 +441,8 @@ int main(int argc, char** argv) {
         double n = std::strtod(number,&end);
         if (end != number && !*end) {
             const bool guided = preset && preset->room && preset->room->guided;
-            const double limit = Scene::duration + (guided ? (maxOrbits-1)*orbitTicks*Scene::dt : 0);
+            constexpr int extraTicks = (maxPasses-1)*passTicks + returnTicks;
+            const double limit = Scene::duration + (guided ? extraTicks*Scene::dt : 0);
             if (n >= 0 && n <= limit) {
                 if (option("--frame")) return snapshot(n,preset);
                 if (argc == 4) {
@@ -449,13 +464,14 @@ int main(int argc, char** argv) {
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
               "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
-              "  --guided                             Follow host guidance until discovery slows (up to %d orbits).\n"
-              "  --min-gain PCT                       Stop at 0 to 100%% of the initial discovery rate (default %g%%, enables guidance).\n"
-              "Room --headless reports newly discovered surface samples and the host's best view score.\n"
+              "  --guided                             Fly one baseline orbit, then let the host choose where to fly.\n"
+              "                                       Return to the pad when discovery slows or after %d search passes.\n"
+              "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate (default %g%%, enables guidance).\n"
+              "Room --headless reports newly discovered surface samples and the host's current view score.\n"
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
-              maxOrbits,100*defaultMinGain);
+              maxPasses-1,100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 }

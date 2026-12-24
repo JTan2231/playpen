@@ -93,7 +93,7 @@ static void textures(Scenario preset) {
 }
 
 struct Result {
-    std::size_t discoveries;
+    std::size_t discoveries, baseline;
     Completeness quality;
 };
 
@@ -108,19 +108,41 @@ static Result circuit(Scenario preset, double degrees) {
     RoomNetwork network(preset.room->wifi,degrees,guided,preset.room->minGain);
     network.step(scene.ticks,scene.quad.sensors);
     double sweep = 0, peak = 0, minInward = 1;
+    bool leftEllipse = false;
+    std::size_t baseline = 0;
+    auto target = roomPad + Viewpoint{}.position;
     while (scene.ticks < scene.endTick()) {
         const auto last = scene.drone().position;
+        if (guided && scene.ticks >= orbitEnd && !scene.returning() &&
+            (scene.ticks-orbitEnd)%legTicks == 0) {
+            // Check actual motion against the last delivered destination.
+            assert(length(last-target) < 0.1);
+            assert(network.feedback());
+            const auto& hint = *network.feedback();
+            target = roomPad + hint.target.position;
+            if (hint.action != ScanAction::land)
+                assert(std::hypot(target.x-last.x,target.y-last.y) > 1);
+        }
         scene.step(network.feedback());
         network.step(scene.ticks,scene.quad.sensors);
         const auto p = scene.drone().position;
         peak = std::max(peak,p.z);
-        // Count the actual turns about the center, independent of flight speed.
-        sweep += std::atan2(cross(last,p).z, last.x*p.x + last.y*p.y);
-        assert(std::abs(std::hypot(p.x/3.4,p.y/1.85) - 1) < 0.2);
-        if (scene.time() >= 4 && scene.ticks <= scene.endTick()-5*Scene::hz) {
-            assert(p.z > 1.8 && p.z < (guided ? 3.2 : 2.2));
+        const double radius = std::hypot(p.x/roomRadiusX,p.y/roomRadiusY);
+        if (scene.ticks <= orbitEnd) {
+            sweep += std::atan2(cross(last,p).z, last.x*p.x + last.y*p.y);
+            assert(std::abs(radius-1) < 0.2);
+            if (scene.ticks == orbitEnd) baseline = network.host().discovery().total();
+        } else if (guided && !scene.returning() && std::abs(radius-1) > 0.35) {
+            leftEllipse = true;
+        }
+        if (scene.time() >= 4 && scene.ticks <= scene.endTick()-4*Scene::hz) {
+            assert(p.z > 1.8 && p.z < (scene.ticks <= orbitEnd ? 2.2 : 3.2));
+            assert(std::abs(p.x) < 4.4 && std::abs(p.y) < 2.4);
             const auto front = scene.drone().orientation.rotate({1,0,0});
             minInward = std::min(minInward,dot(front,sim::normalized({-p.x,-p.y,0})));
+            if (scene.ticks == orbitEnd) assert(minInward > 0.96);
+        } else if (scene.time() > 4) {
+            assert(std::hypot(p.x-roomPad.x,p.y-roomPad.y) < 0.1);
         }
         if (scene.ticks % Scene::hz == 0) {
             const auto& frame = scene.quad.sensors.latest(camera);
@@ -129,18 +151,23 @@ static Result circuit(Scenario preset, double degrees) {
         }
     }
     if (guided) {
+        assert(leftEllipse && scene.returning());
         assert(peak > 2.5 && peak < 3.2); // Climb without reaching the ceiling.
         assert(minInward < 0.96);         // The pilot also followed a turn request.
         const auto& search = network.host().progress();
-        assert(scene.orbits() >= 2 && scene.orbits() <= maxOrbits && scene.landingCommand());
-        assert(int(search.history().size()) == scene.orbits());
-        assert(search.reason() == OrbitSearch::Stop::diminishing);
-        assert(search.relativeGain() <= preset.room->minGain);
+        assert(scene.passes() >= 2 && scene.passes() <= maxPasses && scene.landingCommand());
+        assert(int(search.history().size()) == scene.passes());
+        if (search.reason() == SurveySearch::Stop::limit) {
+            assert(scene.passes() == maxPasses && search.relativeGain() > preset.room->minGain);
+        } else {
+            assert(search.reason() == SurveySearch::Stop::diminishing);
+            assert(search.relativeGain() <= preset.room->minGain);
+        }
     } else {
-        assert(minInward > 0.96 && scene.orbits() == 1);
+        assert(minInward > 0.96 && scene.passes() == 1);
         assert(network.host().progress().history().empty());
     }
-    assert(std::abs(std::abs(sweep) - scene.orbits()*2*sim::pi) < 0.05);
+    assert(std::abs(std::abs(sweep) - 2*sim::pi) < 0.05);
     assert(length(scene.drone().position - roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
 
@@ -168,7 +195,30 @@ static Result circuit(Scenario preset, double degrees) {
         }
     }
     assert(floor > 1000 && lids > 1000);
-    return {scan.discovery().total(),measureCompleteness(scene.world.obstacles,model)};
+    return {scan.discovery().total(),baseline,measureCompleteness(scene.world.obstacles,model)};
+}
+
+// Lose guidance at the far corner, before the first search pass ends.
+// The local pilot must cross the entire room before descending.
+static void lostLink(Scenario preset) {
+    preset.room->guided = true;
+    Scene scene(&preset);
+    const int lost = orbitEnd + 3*legTicks;
+    while (scene.ticks < scene.endTick()) {
+        std::optional<ScanHint> hint;
+        if (scene.ticks >= orbitEnd && scene.ticks < lost) {
+            const auto action = scene.ticks == orbitEnd ? ScanAction::extend : ScanAction::survey;
+            hint = ScanHint{scene.ticks-1,{surveyMax,sim::pi},action};
+        }
+        scene.step(hint);
+        const auto p = scene.drone().position-roomPad;
+        if (scene.ticks == lost) assert(length(p-surveyMax) < 0.1);
+        if (scene.ticks > lost && scene.ticks < lost+returnTicks) assert(p.z > 1.8);
+        if (scene.ticks >= lost+returnTicks) assert(std::hypot(p.x,p.y) < 0.1);
+    }
+    assert(scene.returning() && !scene.landingCommand());
+    assert(scene.ticks == lost + returnTicks + Scene::duration*Scene::hz - orbitEnd);
+    assert(length(scene.drone().position-roomStart) < 0.05);
 }
 
 int main() {
@@ -178,11 +228,13 @@ int main() {
     preset.room->seed = 17;
     layout(preset);
     textures(preset);
+    lostLink(preset);
     circuit(preset,0);
     circuit(preset,90);
     const auto baseline = circuit(preset,45.5);
     preset.room->guided = true;
     const auto guided = circuit(preset,45.5);
+    assert(guided.baseline == baseline.baseline && baseline.baseline > 0);
     assert(guided.discoveries > baseline.discoveries);
     assert(guided.quality.total().fraction() > baseline.quality.total().fraction() + 0.05);
     assert(guided.quality.precision > 0.85);

@@ -73,9 +73,38 @@ static void faces() {
     assert(map.score(left,east) == 1 && map.score(right,west) == 0);
 }
 
+static void destinations() {
+    Discovery map;
+    const demo::Viewpoint start{{3.4,0,2},0};
+    const robots::CameraMount lens{{},Quat::axisAngle({0,1,0},sim::pi/2)};
+    const Vec3 left{3.4,2,2.6}, right{3.4,-2,2.6};
+    map.beginView(left,lens.rotation);
+    for (int i = -5; i <= 5; ++i) map.observe({3.4+i*0.1,2.7,1.4},2,1);
+    map.beginView(right,lens.rotation);
+    map.observe({3.4,-2.7,1.4},2,1);
+
+    // Same pose and lens. Only which surfaces yielded new information
+    // changes. With a downward lens this requires a lateral translation.
+    const auto first = map.nextView(start,lens);
+    assert(first.position.y > 0.5);
+    map.beginView(left,lens.rotation);
+    const auto next = map.nextView(start,lens);
+    assert(next.position.y < -0.5);
+
+    // With no remaining gain, explore fresh space rather than hovering
+    // or repeatedly choosing the same fallback.
+    map.beginView(right,lens.rotation);
+    const auto explore = map.nextView(start,lens);
+    map.beginView(explore.position,lens.rotation);
+    const auto other = map.nextView(start,lens);
+    assert(length(other.position-explore.position) > 1);
+    assert(std::hypot(other.position.x-start.position.x,other.position.y) > 1);
+}
+
 int main() {
     directions();
     overlap();
     faces();
+    destinations();
     std::puts("Room discovery tests passed");
 }

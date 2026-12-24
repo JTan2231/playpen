@@ -8,13 +8,8 @@
 
 namespace demo {
 
-struct ScanPlan {
-    ScanHint hint;
-    int score;
-};
-
 // The host works in launch-relative coordinates using the camera
-// calibration, nominal flight plan and delivered sensor samples.
+// calibration and delivered sensor samples.
 class RoomScan {
 public:
     explicit RoomScan(double degrees) : lens(roomLens(degrees)) {}
@@ -23,7 +18,8 @@ public:
                             const robots::Sample<robots::RgbFrame>* image);
     int frames() const { return frameCount; }
     const Discovery& discovery() const { return survey; }
-    ScanPlan plan() const;
+    Viewpoint nextView() const;
+    int viewScore() const;
     std::vector<Gaussian> splats() const;
 
 private:

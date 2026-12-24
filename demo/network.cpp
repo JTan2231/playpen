@@ -8,12 +8,17 @@ std::optional<ScanHint> ScanNode::receive(const QuadPacket& packet) {
     const auto keyframe = scan.read(*packet.motion, packet.image ? &*packet.image : nullptr);
     if (scan.frames() == before) return std::nullopt;
 
-    auto plan = scan.plan();
-    bestScore = plan.score;
+    currentScore = scan.viewScore();
     if (!guided) return std::nullopt;
     if (keyframe) search.observe(*keyframe,scan.discovery().learned());
-    plan.hint.action = search.command(plan.hint.tick);
-    return plan.hint;
+    const int tick = packet.image->tick;
+    const auto action = search.command(tick);
+    // Keep the active destination in the replies. Start planning the next
+    // one as soon as a frame can still be fresh at the next boundary.
+    if (action == ScanAction::land) target = {};
+    else if (tick > orbitEnd-hintLifetime && legTicks-(tick-orbitStart)%legTicks < hintLifetime)
+        target = scan.nextView();
+    return ScanHint{tick,target,action};
 }
 
 void RoomNetwork::step(int tick, const robots::Streams& sensors) {
@@ -52,7 +57,7 @@ void RoomNetwork::deliverUploads(int tick) {
         if (packet.image) ++counts.camera;
         // Transmission starts on receipt. The hint retains the exposure tick.
         if (auto hint = receiver.receive(packet))
-            downlink.send(tick, sizeof(int) + 2 * sizeof(double) + sizeof(ScanAction), *hint);
+            downlink.send(tick, sizeof(int) + 4 * sizeof(double) + sizeof(ScanAction), *hint);
         counts.discovery = receiver.score();
         counts.lastGain = receiver.progress().relativeGain();
     });

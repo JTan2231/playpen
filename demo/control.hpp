@@ -3,7 +3,7 @@
 #include "../robots/camera.hpp"
 #include "../robots/imu.hpp"
 #include "../robots/vehicles.hpp"
-#include "scenarios.hpp"
+#include "survey.hpp"
 #include <optional>
 
 namespace demo {
@@ -12,10 +12,6 @@ constexpr double startLine = 1.45;
 constexpr double bend = 2.05, straight = 4.8;
 constexpr double lap = 2*straight + 2*sim::pi*bend;
 constexpr sim::Vec3 pad{-2.35, 0, 0};
-constexpr double roomRadiusX = 3.4, roomRadiusY = 1.85, roomHeight = 2.0;
-constexpr int orbitStart = ticksAt(3200), orbitEnd = ticksAt(20000);
-constexpr int orbitTicks = orbitEnd - orbitStart, decisionTick = ticksAt(19000);
-constexpr int maxOrbits = 6;
 constexpr std::uint32_t centerDash = 0xe2eaee, padMark = 0x08dfcd;
 constexpr double markRadius = 0.69;
 sim::Vec3 course(double distance);
@@ -54,25 +50,20 @@ struct Driver {
     DriveCommand drive(const robots::Streams& sensors);
 };
 
-enum class ScanAction : std::uint8_t { survey, repeat, land };
-
-// Survey offsets or an end-of-orbit command, dated by the source exposure.
-struct ScanHint {
-    int tick;
-    double climb, yaw; // metres, radians
-    ScanAction action = ScanAction::survey;
-};
-
 struct Pilot {
     Estimate state;
     bool room;
     robots::CameraMount lens;
-    double yawOffset = 0;
-    int orbits = 1;
+    Viewpoint from, to;
+    int passes = 1, returnStart = -1;
     bool landingCommand = false;
 
     Pilot(bool room = false, robots::CameraMount lens = quadLens)
         : state{room ? localStart : quadStart}, room(room), lens(lens) {}
+    int descentTick() const {
+        return returnStart >= 0 ? returnStart + returnTicks : orbitEnd + (passes-1)*passTicks;
+    }
+    void nextLeg(const std::optional<ScanHint>& hint);
     robots::Motors fly(const robots::Sample<robots::ImuReading>& motion,
                        const robots::Sample<robots::RgbFrame>& image,
                        const std::optional<ScanHint>& hint = {});

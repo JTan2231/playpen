@@ -21,16 +21,17 @@ public:
         : scan(degrees), guided(guided), search(minGain) {}
     std::optional<ScanHint> receive(const QuadPacket& packet);
     int frames() const { return scan.frames(); }
-    int score() const { return bestScore; }
+    int score() const { return currentScore; }
     const Discovery& discovery() const { return scan.discovery(); }
-    const OrbitSearch& progress() const { return search; }
+    const SurveySearch& progress() const { return search; }
     std::vector<Gaussian> splats() const { return scan.splats(); }
 
 private:
     RoomScan scan;
     bool guided;
-    OrbitSearch search;
-    int bestScore = 0;
+    SurveySearch search;
+    Viewpoint target;
+    int currentScore = 0;
 };
 
 // Each direction has independent bandwidth. The host node only runs on

@@ -1,15 +1,14 @@
 #pragma once
 
-#include "control.hpp"
+#include "survey.hpp"
 #include <algorithm>
 #include <array>
 #include <vector>
 
 namespace demo {
 
-// Compare passes because a productive direction can disappear from
-// the camera for most of a circuit and then return.
-class OrbitSearch {
+// Compare equal time windows. Only the baseline follows an orbit.
+class SurveySearch {
 public:
     struct Gain {
         int samples = 0, keyframes = 0;
@@ -17,7 +16,7 @@ public:
     };
     enum class Stop { none, diminishing, insufficient, limit };
 
-    explicit OrbitSearch(double minGain = defaultMinGain) : minGain(minGain) {}
+    explicit SurveySearch(double minGain = defaultMinGain) : minGain(minGain) {}
 
     // Count a reconstructed keyframe once, at its reference exposure.
     // Reobserving known surfaces is evidence. A missing view isn't.
@@ -30,11 +29,11 @@ public:
     }
 
     // Repeat the decision throughout the last second so the downlink can
-    // deliver a fresh command. Never reconsider it during the approach.
+    // deliver a fresh command. Keep it fixed until the next pass.
     ScanAction command(int tick) {
         if (stop != Stop::none) return ScanAction::land;
         const int phase = tick - elapsed();
-        if (phase < orbitStart && !passes.empty()) return ScanAction::repeat;
+        if (phase < orbitStart && !passes.empty()) return ScanAction::extend;
         if (phase < decisionTick) return ScanAction::survey;
 
         passes.push_back(current);
@@ -45,12 +44,12 @@ public:
             stop = Stop::insufficient;
         } else if (passes.size() > 1 && relativeGain() <= minGain) {
             stop = Stop::diminishing;
-        } else if (passes.size() >= maxOrbits) {
+        } else if (passes.size() >= maxPasses) {
             stop = Stop::limit;
         }
         current = {};
         quarters = {};
-        return stop == Stop::none ? ScanAction::repeat : ScanAction::land;
+        return stop == Stop::none ? ScanAction::extend : ScanAction::land;
     }
 
     Stop reason() const { return stop; }
@@ -66,7 +65,7 @@ private:
     std::vector<Gain> passes;
     Gain current;
     std::array<int,4> quarters{};
-    int elapsed() const { return int(passes.size())*orbitTicks; }
+    int elapsed() const { return int(passes.size())*passTicks; }
 };
 
 } // namespace demo

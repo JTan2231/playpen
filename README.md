@@ -30,13 +30,13 @@ The Linux window uses a local X11 or XWayland display directly over a Unix socke
 
 ## Quadcopter room circuit
 
-`./playpen --scenario room` flies a 24 s circuit. By default the quadcopter takes off, flies one ellipse at a center height of 2 m while facing inward, then lands on the same pad. Boxes vary in size and placement. The generator keeps the pad clear and all boxes below 1.4 m so the flight can follow a fixed path. The overview cuts away the ceiling and two walls. All four walls and the ceiling are still present in the physics and the live 15 Hz camera view.
+`./playpen --scenario room` flies a 24 s circuit. By default the quadcopter takes off, flies one ellipse at a center height of 2 m while facing inward, then lands on the same pad. Boxes vary in size and placement. The generator keeps the pad clear and all boxes below 1.4 m so the quad can survey above them. The overview cuts away the ceiling and two walls. All four walls and the ceiling are still present in the physics and the live 15 Hz camera view.
 
 After landing, the window switches to the **Gaussian splat viewer**, including with `--once`. Drag with the left mouse button to orbit, the right or middle button to pan, and scroll to zoom. The arrow keys, **WASD** and **+ / −** do the same. Press **R** to reset the view or **Q** or **Escape** to quit. Near walls cut away as you orbit. The terminal fallback only shows the flight.
 
 The quad sends RGB frames and IMU samples over simulated Wi-Fi to a **host node**. The host runs `RoomScan` on delivered samples. It estimates camera motion from the IMU, matches color boundaries across views, then fits axis-aligned planes. Repeated observations become colored, oriented 3D Gaussians. The CPU viewer projects them as ellipses and blends them in depth order. Expect gaps where the camera had little coverage and occasional depth errors near occlusions or repeated patterns.
 
-The host and pilot each track motion relative to the launch marker, starting at rest. They know the planned circuit and camera calibration. The pilot can also recognize the marker in the onboard image. Neither node receives the room seed, layout, depth buffer or true vehicle pose. The simulator uses those details to generate sensor readings and draw the overview. Only tests compare the scan with the actual surfaces.
+The host and pilot each track motion relative to the launch marker, starting at rest. They know the baseline circuit, survey limits and camera calibration. The pilot can also recognize the marker in the onboard image. Neither node receives the room seed, layout, depth buffer or true vehicle pose. The simulator uses those details to generate sensor readings and draw the overview. Only tests compare the scan with the actual surfaces.
 
 Each launch picks a random seed and a fixed camera angle. The seed also sets the prints on the cartons and the stripes on the wall panels. These patterns stay fixed throughout the flight in both views. Use `--seed` to replay the same room and angle, or add `--camera-angle` to change only the view. Angles are relative to the quadcopter body, from 0° forward to 90° straight down. Put these options before the playback or capture command.
 
@@ -52,7 +52,7 @@ Each launch picks a random seed and a fixed camera angle. The seed also sets the
 
 ### Discovery and guided flight
 
-Use `--guided` to let the host choose the quad's altitude and heading and keep surveying until discovery slows. The quad flies the same horizontal ellipse each time. Every extra orbit adds 16.8 s to the flight. To compare runs, keep the seed, camera mount and Wi-Fi settings the same.
+With `--guided` the quad flies **one baseline ellipse** exactly as in the default run. At 20 s it finishes the lap above the pad. The host then chooses where to fly and which way to look from the scan so far. Change the seed while keeping the camera angle fixed to see how different rooms lead to different routes.
 
 ```sh
 ./playpen --scenario room --seed 17 --camera-angle 45.5 --headless
@@ -65,15 +65,17 @@ Use `--guided` to let the host choose the quad's altitude and heading and keep s
 
 When enough camera motion allows another keyframe to be reconstructed, the host replaces the gain for the surfaces facing that view. It uses the same plane checks as the Gaussian scan, with only the evidence received so far. A view that reveals nothing clears its previous gain. Surfaces outside the view keep theirs. For example, if the last look left revealed 30 new samples and the last look right revealed 8, the host favors the left. If another look left adds only 2, the right now has priority.
 
-The host looks half a second ahead and scores three heights at three headings. A candidate's score is the number of samples in its field of view that were new on the last look at their respective locations. In guided mode the host sends the height and heading offsets for the highest score. The normal circuit wins ties, including when all scores are zero. The circuit keeps bringing new areas into view.
+**Choosing the next view.** The host plans one 2.8 s flight segment at a time. From the estimated position it considers moves of 1.6 m and 2.4 m in 16 directions. For each position inside the survey area it checks three heights and five headings, accounting for the camera mount. The movement gives the camera enough separation between views to estimate depth.
 
-**When to land.** The host measures the number of new samples per usable keyframe over each orbit. The first orbit sets the reference rate. The host requests another orbit until a later pass yields **5% or less of that rate**. For example, if the first pass averaged 200 new samples per keyframe, a pass averaging 10 or fewer triggers landing. Use `--min-gain 2` to search longer, down to 2% of the initial rate. A zero cutoff asks for a pass with no discoveries. The pilot always lands by the sixth orbit.
+Each candidate earns a point for every surface sample in view that was new on its last observation. The host gives a bonus to viewpoints farther from previous camera positions and pointing directions. If no candidate sees any recent discoveries, the least familiar view wins. The pilot flies smoothly to the chosen position and turns up to 60° during the move. It stays between 2 and 3 m high, with a lower maximum of 2.6 m for shallow camera angles.
 
-The host makes its decision one second before the quad reaches the pad. Only keyframes reconstructed by then with at least one supported surface count. A view of familiar surfaces can contribute zero discoveries. Missing images and failed matches contribute no keyframes. The host needs at least three usable keyframes in each quarter of the survey and a nonzero first rate. Otherwise it requests landing for insufficient evidence.
+**When to land.** The host compares new samples per usable keyframe over 16.8 s passes. The baseline orbit sets the reference rate. Each search pass covers six moves and can end anywhere in the survey area. At **5% or less of the baseline rate**, the host ends the search. For example, if the baseline averaged 200 new samples per keyframe, a pass averaging 10 or fewer triggers a return. Use `--min-gain 2` for a 2% threshold or `--min-gain 0` to wait for a pass with no discoveries. The pilot allows at most five search passes after the baseline.
 
-The **Host WiFi** panel shows the best view score. The guided display also shows the orbit number, latest rate relative to the first orbit and cutoff. `--headless` reports each pass and why the search ended. The viewer's total includes samples acquired during takeoff, final approach and landing, which fall outside the rate measurements. The score cannot establish that the room is complete. Occlusions can hide surfaces, and triangulation errors can make familiar surfaces appear new.
+The host makes the decision one second before each pass ends. Only keyframes reconstructed by then with at least one supported surface count. A view of familiar surfaces can contribute zero discoveries. Missing images and failed matches contribute no keyframes. The host needs at least three usable keyframes in each quarter of the measurement window and a nonzero baseline rate. Otherwise it ends the search for insufficient evidence.
 
-The pilot accepts altitude and heading hints for the first 14.8 s of each orbit. It limits the climb to 1 m above the usual orbit and the heading offset to 60° with a 45°/s rate limit. It ignores hints half a second old or older. At the pad it starts another orbit only on a fresh repeat command. If the link fails, the pilot completes the current circuit and lands. Takeoff and landing stay under local control.
+The pilot checks for a fresh command at the end of the baseline and each subsequent move. It ignores replies half a second old or older. If guidance is missing or the search ends, the pilot returns to the pad at altitude over 6 s and lands. If the baseline ends without a fresh request to continue, the pilot is already over the pad and lands directly.
+
+The **Host WiFi** panel shows the current view's discovery score. The guided display also shows the flight phase, latest rate relative to the baseline and cutoff. `--headless` reports each pass and why the search ended. The viewer's total includes samples acquired during takeoff, return and landing, outside the rate measurements. A low discovery rate cannot establish that the room is complete. Occlusions can hide surfaces, and triangulation errors can make familiar surfaces appear new.
 
 ### Room Wi-Fi
 
@@ -85,12 +87,12 @@ The simulator advances the world and the link in one process. The quad and host 
 | `--host-network N` | `1` | The host can receive only on the same nonzero ID. |
 | `--publish STREAMS` | `camera,imu` | Share `camera,imu`, `camera`, `imu` or `none`. Reconstruction needs both. |
 | `--wifi-mbps N` | `150` | Set the independent payload rate in each direction in whole Mbps, from 1 to 10000. |
-| `--guided` | off | Enable host feedback and repeat the survey until discovery slows. Both streams and a connected link are required. |
+| `--guided` | off | Fly one baseline orbit, then follow host-selected viewpoints until discovery slows. Both streams and a connected link are required. |
 | `--min-gain PCT` | `5` | Set the stopping threshold from 0 to 100 percent of the first orbit's discovery rate. Enables guided flight. |
 
 The uncompressed 640×480 RGB8 camera at 15 Hz needs about 111 Mbps. The quad sends fresh samples in capture order with their original timestamps. If an upload is still in progress at the next exposure, the quad skips that frame and queues the IMU reading. The host finishes receiving queued samples after landing. The link models transmission time and congestion, without radio interference or protocol overhead.
 
-In guided mode the host sends one reply for each accepted RGB frame paired with its IMU sample. The reply carries the exposure tick, requested height and heading offsets, and a survey, repeat or land command. The return link starts transmission when the host receives the upload. The received count includes neutral hints, stale replies and any delivered after landing.
+In guided mode the host sends one reply for each accepted RGB frame paired with its IMU sample. The reply carries the exposure tick, a target position relative to launch, a heading and a survey, extend or land command. The return link starts transmission when the host receives the upload. The received count includes neutral hints, stale replies and any delivered after landing.
 
 Try the same flight on a slower link, with a disconnected host or with only the camera published. The last two runs produce zero Gaussians.
 
