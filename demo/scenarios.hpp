@@ -14,9 +14,22 @@ constexpr int ticksAt(int ms) { return (ms * tickRate + 500) / 1000; }
 
 enum class SensorFault { none, noise, spikes, bias, offline };
 
+struct WifiSettings {
+    unsigned quadNetwork = 1, hostNetwork = 1; // Zero disconnects an endpoint.
+    bool publishCamera = true, publishImu = true;
+    int mbps = 150; // Effective payload rate.
+
+    bool connected() const { return quadNetwork && quadNetwork == hostNetwork; }
+};
+
+struct NetworkStats {
+    int camera = 0, imu = 0, dropped = 0;
+};
+
 struct Room {
     std::uint32_t seed = 1;
     double cameraAngle = 45; // Degrees down from body forward.
+    WifiSettings wifi{};
     static constexpr std::size_t firstBox = 6; // Floor, four walls, ceiling, then clutter.
 };
 

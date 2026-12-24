@@ -40,7 +40,7 @@ inline void preview(Color* image, const robots::RgbFrame& view, int x, int y, in
     }
 }
 
-inline void telemetry(Color* image, const Scene& scene) {
+inline void telemetry(Color* image, const Scene& scene, const NetworkStats* network) {
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
     auto rect = [&](int x, int y, int w, int h, Color c) {
@@ -80,7 +80,7 @@ inline void telemetry(Color* image, const Scene& scene) {
 
         const auto& view = scene.quad.sensors.latest(camera).value;
         constexpr int x = 738, y = 202, w = 256, h = 192;
-        text(image,x,y-29,"QUAD CAMERA",aqua);
+        text(image,x,y-29,"ONBOARD CAMERA",aqua);
         std::snprintf(number,sizeof number,"%d HZ",tickRate/framePeriod);
         text(image,x+196,y-29,number,muted);
         rect(x-2,y-2,w+4,h+4,rule);
@@ -88,6 +88,25 @@ inline void telemetry(Color* image, const Scene& scene) {
         text(image,x,411,"MOUNT",muted);
         std::snprintf(number,sizeof number,"%4.1f DEG DOWN",room.cameraAngle);
         text(image,x+100,411,number,light);
+
+        if (network) {
+            const auto& wifi = room.wifi;
+            rect(x,447,w,1,rule);
+            text(image,x,467,"HOST WIFI",aqua);
+            if (wifi.connected()) {
+                std::snprintf(number,sizeof number,"%5d MBPS",wifi.mbps);
+                text(image,x+136,467,number,muted);
+            } else text(image,x+172,467,"OFFLINE",amber);
+
+            auto count = [&](int offset, const char* label, int value, bool published, Color ink) {
+                text(image,x+offset,501,label,muted,1);
+                std::snprintf(number,sizeof number,"%d",value);
+                text(image,x+offset,519,published ? number : "OFF",published ? ink : amber);
+            };
+            count(0,"RGB FRAMES",network->camera,wifi.publishCamera,light);
+            count(94,"IMU SAMPLES",network->imu,wifi.publishImu,light);
+            count(200,"RGB DROPS",network->dropped,wifi.publishCamera,network->dropped ? amber : light);
+        }
 
         rect(28,584,4,32,aqua);
         text(image,46,593,"QUADCOPTER",aqua);

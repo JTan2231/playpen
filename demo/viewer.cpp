@@ -68,7 +68,6 @@ void controls(Color* pixels, std::size_t count, double zoom) {
     std::snprintf(label,sizeof label,"%4.0f%%",100*zoom);
     text(pixels,876,22,"ZOOM",muted);
     text(pixels,938,22,label,light);
-    if (!count) text(pixels,368,316,"NO SURFACES RECONSTRUCTED",light);
 
     auto hint = [&](int x, const char* key, const char* action) {
         text(pixels,x,606,key,aqua);
@@ -83,7 +82,7 @@ void controls(Color* pixels, std::size_t count, double zoom) {
 
 } // namespace
 
-SplatViewer::SplatViewer(std::vector<Gaussian> splats)
+SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage)
     : model(std::move(splats)), background(width*height,0x0e1722) {
     for (int y = top; y < bottom; ++y) {
         for (int x = 0; x < width; ++x) {
@@ -92,6 +91,11 @@ SplatViewer::SplatViewer(std::vector<Gaussian> splats)
         }
     }
     for (int y : {top-1,bottom}) std::fill_n(background.data()+y*width,width,0x304053);
+    if (model.empty()) {
+        const int x = std::max(0,width/2 - 6*int(std::strlen(emptyMessage)));
+        text(background.data(),x,316,emptyMessage,0xe3edf8);
+        return;
+    }
 
     // Fit the middle 99% in each dimension so a few bad depth
     // estimates cannot shrink the whole room. Keep all splats for viewing.

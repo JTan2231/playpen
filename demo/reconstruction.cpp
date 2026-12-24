@@ -149,9 +149,11 @@ Levels consensus(Levels& samples) {
 
 } // namespace
 
-void RoomScan::read(const robots::Streams& sensors) {
-    pose.update(sensors.latest(imu));
-    const auto& frame = sensors.latest(camera);
+void RoomScan::read(const robots::Sample<robots::ImuReading>& motion,
+                    const robots::Sample<RgbFrame>* image) {
+    pose.update(motion);
+    if (!image || image->tick != motion.tick) return;
+    const auto& frame = *image;
     if (frame.tick <= pose.frameTick || frame.tick != pose.tick) return;
     pose.frameTick = frame.tick;
     ++frameCount;

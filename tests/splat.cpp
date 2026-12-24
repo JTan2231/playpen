@@ -28,8 +28,8 @@ static void stereo(int shift, double depth) {
     RoomScan scan(0);
     for (int tick = 0; tick <= 8*framePeriod; ++tick) {
         sensors.sample({empty,0,tick,1.0/tickRate});
-        scan.read(sensors);
-        scan.read(sensors);
+        scan.read(sensors.latest(imu), &sensors.latest(camera));
+        scan.read(sensors.latest(imu), &sensors.latest(camera));
         assert(scan.frames() == 1 + tick/framePeriod);
         if (tick == 0) assert(scan.splats().empty());
     }

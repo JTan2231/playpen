@@ -8,7 +8,8 @@ namespace demo {
 
 class SplatViewer {
 public:
-    explicit SplatViewer(std::vector<Gaussian> splats);
+    explicit SplatViewer(std::vector<Gaussian> splats,
+                         const char* emptyMessage = "NO SURFACES RECONSTRUCTED");
     bool update(const ViewInput& input);
     const Color* frame();
 

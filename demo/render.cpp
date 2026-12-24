@@ -193,7 +193,7 @@ Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*
 
 // The camera and scenery never move. Save and restore only the patches
 // containing robots and their shadows, even when the patches overlap.
-const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
+const Color* Renderer::frame(const Scene& scene, const Scene* healthy, const NetworkStats* network) {
     struct Patch { int l,t,r,b; };
     auto patch = [&](Vec3 p) {
         Vec3 hi = raster.project(p);
@@ -249,7 +249,7 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
         std::copy_n(src,n,row);
         src += n;
     });
-    telemetry(pixels.data(),scene);
+    telemetry(pixels.data(),scene,network);
     return pixels.data();
 }
 

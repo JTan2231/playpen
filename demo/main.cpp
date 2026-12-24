@@ -1,4 +1,4 @@
-#include "reconstruction.hpp"
+#include "network.hpp"
 #include "render.hpp"
 #include "viewer.hpp"
 #include "window.hpp"
@@ -10,9 +10,10 @@
 #include <cstring>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
+#include <string_view>
 #include <thread>
-#include <utility>
 #include <vector>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/ioctl.h>
@@ -59,29 +60,76 @@ int writeImage(const Color* pixels) {
     return 0;
 }
 
+// The reference advances in an independent world, so it cannot collide
+// with the real robots. Ordinary demo playback only steps one world.
+struct Playback {
+    Scene scene;
+    std::optional<Scene> healthy;
+    std::optional<RoomNetwork> network;
+    int stop;
+
+    Playback(const Scenario* preset, bool reel) : scene(preset) {
+        if (preset && preset->hasFault()) healthy.emplace();
+        if (preset && preset->room) {
+            network.emplace(*preset->room);
+            network->step(scene.ticks,scene.quad.sensors);
+        }
+        constexpr int clip = 8 * Scene::hz;
+        const int end = Scene::duration * Scene::hz;
+        stop = reel && preset->quadStart < clip ? clip : end;
+        if (reel) advance(stop - clip);
+    }
+
+    void advance(int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            scene.step();
+            if (network) network->step(scene.ticks,scene.quad.sensors);
+            if (healthy) healthy->step();
+        }
+        if (network && scene.ticks == stop) network->finish();
+    }
+
+    const Color* frame(Renderer& renderer) const {
+        return renderer.frame(scene, healthy ? &*healthy : nullptr, network ? &network->stats() : nullptr);
+    }
+
+    SplatViewer viewer() const {
+        const auto& wifi = scene.scenario->room->wifi;
+        const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
+                            : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
+                            : "NO SURFACES RECONSTRUCTED";
+        return SplatViewer(network->host().splats(),message);
+    }
+};
+
 int roomReport(const Scenario* preset, bool capture = false) {
-    Scene s(preset);
+    Playback run(preset,false);
+    const auto& s = run.scene;
     const auto& room = *preset->room;
-    RoomScan scan(room.cameraAngle);
-    scan.read(s.quad.sensors);
     double peak = 0, travel = 0;
-    while (s.ticks < Scene::duration*Scene::hz) {
+    while (s.ticks < run.stop) {
         const auto previous = s.drone().position;
-        s.step();
-        scan.read(s.quad.sensors);
+        run.advance(1);
         peak = std::max(peak,s.drone().position.z);
         travel += sim::length(s.drone().position - previous);
     }
-    auto model = scan.splats();
     if (capture) {
-        SplatViewer viewer(std::move(model));
+        auto viewer = run.viewer();
         return writeImage(viewer.frame());
     }
+    const auto& host = run.network->host();
+    const auto& wifi = room.wifi;
+    const auto& stats = run.network->stats();
     std::printf("Room circuit: seed %u, %zu boxes, camera %g deg down\n"
                 "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
+                "Wi-Fi: quad network %u, host network %u, %s, %d Mbps, camera %s, IMU %s\n"
+                "Host received: %d RGB frames, %d IMU samples, %d RGB frames dropped on upload\n"
                 "Room scan: %d RGB frames, %zu Gaussians\n",
                 room.seed, s.world.obstacles.size()-Room::firstBox, room.cameraAngle, travel, peak,
-                sim::length(s.drone().position - roomStart),scan.frames(),model.size());
+                sim::length(s.drone().position - roomStart),wifi.quadNetwork,wifi.hostNetwork,
+                wifi.connected() ? "connected" : "offline",wifi.mbps,
+                wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
+                stats.camera,stats.imu,stats.dropped,host.frames(),host.splats().size());
     return 0;
 }
 
@@ -109,34 +157,6 @@ int report(const Cases& cases) {
     }
     return 0;
 }
-
-// The reference advances in an independent world, so it cannot collide
-// with the real robots. Ordinary demo playback only steps one world.
-struct Playback {
-    Scene scene;
-    std::optional<Scene> healthy;
-    int stop;
-
-    Playback(const Scenario* preset, bool reel) : scene(preset) {
-        if (preset && preset->hasFault()) healthy.emplace();
-        constexpr int clip = 8 * Scene::hz;
-        const int end = Scene::duration * Scene::hz;
-        stop = reel && preset->quadStart < clip ? clip : end;
-        if (reel) advance(stop - clip);
-    }
-
-    void advance(int ticks, RoomScan* scan = nullptr) {
-        for (int i = 0; i < ticks; ++i) {
-            scene.step();
-            if (scan) scan->read(scene.quad.sensors);
-            if (healthy) healthy->step();
-        }
-    }
-
-    const Color* frame(Renderer& renderer) const {
-        return renderer.frame(scene, healthy ? &*healthy : nullptr);
-    }
-};
 
 int snapshot(double time, const Scenario* preset) {
     Playback run(preset,false);
@@ -205,8 +225,7 @@ void terminal(const Color* pixels, const Scene& scene) {
     std::fflush(stdout);
 }
 
-void inspect(Window& window, const RoomScan& scan) {
-    SplatViewer viewer(scan.splats());
+void inspect(Window& window, SplatViewer viewer) {
     ViewInput input;
     if (!window.present(viewer.frame())) return;
     while (!quit && window.poll(input)) {
@@ -235,11 +254,6 @@ int play(bool useTerminal, bool once, const Cases& cases) {
     auto nextRun = [&] { return Playback(cases[index],cases.size() > 1); };
     auto run = nextRun();
     Renderer renderer(run.scene);
-    std::optional<RoomScan> scan;
-    if (!useTerminal && !run.scene.hasRover()) {
-        scan.emplace(run.scene.scenario->room->cameraAngle);
-        scan->read(run.scene.quad.sensors);
-    }
     const int fps = useTerminal ? 24 : 60;
     if (useTerminal) std::fputs("\033[?1049h\033[?25l",stdout);
     auto deadline = Clock::now();
@@ -249,10 +263,10 @@ int play(bool useTerminal, bool once, const Cases& cases) {
         const Color* pixels = run.frame(renderer);
         if (useTerminal) terminal(pixels,run.scene);
         else if (!window.present(pixels)) break;
-        run.advance(Scene::hz/fps,scan ? &*scan : nullptr);
+        run.advance(Scene::hz/fps);
         if (run.scene.ticks == run.stop) {
-            if (scan) {
-                inspect(window,*scan);
+            if (!useTerminal && run.network) {
+                inspect(window,run.viewer());
                 break;
             }
             index = (index + 1) % cases.size();
@@ -268,36 +282,57 @@ int play(bool useTerminal, bool once, const Cases& cases) {
 }
 
 bool roomOptions(Room& room, int& argc, char**& argv) {
-    bool seeded = false, angled = false;
+    auto& wifi = room.wifi;
+    std::set<std::string_view> seen;
     while (argc > 1) {
-        const bool seed = !std::strcmp(argv[1],"--seed");
-        if (!seed && std::strcmp(argv[1],"--camera-angle")) break;
+        const std::string_view name = argv[1];
         const char* value = argc > 2 ? argv[2] : "";
-        if (seed) {
+        if (name == "--seed" || name == "--quad-network" || name == "--host-network" ||
+            name == "--wifi-mbps") {
+            std::uint32_t number;
             const auto* end = value + std::strlen(value);
-            const auto parsed = std::from_chars(value,end,room.seed);
-            if (seeded || parsed.ec != std::errc{} || parsed.ptr != end) {
-                std::fprintf(stderr,"Expected one --seed from 0 to 4294967295.\n");
+            const auto parsed = std::from_chars(value,end,number);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) {
+                std::fprintf(stderr,"Expected an unsigned integer after %s.\n",argv[1]);
                 return false;
             }
-            seeded = true;
-        } else {
+            if (name == "--seed") room.seed = number;
+            else if (name == "--quad-network") wifi.quadNetwork = number;
+            else if (name == "--host-network") wifi.hostNetwork = number;
+            else if (number >= 1 && number <= 10000) wifi.mbps = number;
+            else {
+                std::fprintf(stderr,"Expected --wifi-mbps from 1 to 10000.\n");
+                return false;
+            }
+        } else if (name == "--publish") {
+            const std::string_view streams = value;
+            const bool both = streams == "camera,imu" || streams == "imu,camera";
+            wifi.publishCamera = both || streams == "camera";
+            wifi.publishImu = both || streams == "imu";
+            if (!wifi.publishCamera && !wifi.publishImu && streams != "none") {
+                std::fprintf(stderr,"Expected --publish camera,imu|camera|imu|none.\n");
+                return false;
+            }
+        } else if (name == "--camera-angle") {
             char* end;
             const double angle = std::strtod(value,&end);
-            if (angled || end == value || *end || !(angle >= 0 && angle <= 90)) {
-                std::fprintf(stderr,"Expected one --camera-angle from 0 to 90 degrees.\n");
+            if (end == value || *end || !(angle >= 0 && angle <= 90)) {
+                std::fprintf(stderr,"Expected --camera-angle from 0 to 90 degrees.\n");
                 return false;
             }
             room.cameraAngle = angle;
-            angled = true;
+        } else break;
+        if (!seen.insert(name).second) {
+            std::fprintf(stderr,"Duplicate room option %s.\n",argv[1]);
+            return false;
         }
         argv += 2;
         argc -= 2;
     }
     // Choose once per invocation. A loop or snapshot with the same
     // seed sees the same room, regardless of any angle override.
-    if (!seeded) room.seed = std::random_device{}();
-    if (!angled) room.cameraAngle = (std::mt19937(~room.seed)() % 901) / 10.0;
+    if (!seen.count("--seed")) room.seed = std::random_device{}();
+    if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.seed)() % 901) / 10.0;
     return true;
 }
 
@@ -360,6 +395,9 @@ int main(int argc, char** argv) {
               "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
               "Room only: add [--seed N] [--camera-angle degrees] after --scenario room.\n"
               "Both default to random. 0 looks forward, 90 looks straight down. Only --camera quad is available.\n"
+              "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
+              "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
+              "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");

@@ -1,6 +1,6 @@
 #include "../demo/render.hpp"
 #include "../demo/paint.hpp"
-#include "../demo/reconstruction.hpp"
+#include "../demo/network.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -98,13 +98,13 @@ static void circuit(Scenario preset, double degrees) {
     assert(length(scene.drone().position - roomStart) < 1e-9);
     const robots::CameraMount mount{quadLens.offset, Quat::axisAngle({0,1,0}, degrees*sim::pi/180)};
     const robots::Camera lens{mount, roomPaint, nullptr, roomColors, RoomTexture{preset.room->seed}};
-    RoomScan scan(degrees);
-    scan.read(scene.quad.sensors);
+    RoomNetwork network(*preset.room);
+    network.step(scene.ticks,scene.quad.sensors);
     double sweep = 0;
     while (scene.ticks < Scene::duration*Scene::hz) {
         const auto last = scene.drone().position;
         scene.step();
-        scan.read(scene.quad.sensors);
+        network.step(scene.ticks,scene.quad.sensors);
         const auto p = scene.drone().position;
         // Count the actual turns about the center, independent of flight speed.
         sweep += std::atan2(cross(last,p).z, last.x*p.x + last.y*p.y);
@@ -124,8 +124,11 @@ static void circuit(Scenario preset, double degrees) {
     assert(length(scene.drone().position - roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
 
-    // Check the scan against the scene only after reconstruction. The
-    // observer receives just the two streams, including the launch frame.
+    // The last exposure is still in transit at the end of the flight.
+    assert(network.stats().camera == scene.ticks/framePeriod);
+    network.finish();
+    assert(network.stats().imu == 1 + scene.ticks && !network.stats().dropped);
+    const auto& scan = network.host();
     assert(scan.frames() == 1 + scene.ticks/framePeriod);
     int floor = 0, lids = 0;
     for (const auto& g : scan.splats()) {

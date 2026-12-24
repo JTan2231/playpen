@@ -23,7 +23,7 @@ The demo loops. Press **Q** or **Escape** in the window, or **Ctrl+C** in the te
 | `./playpen --frame 10 > shot.ppm` | Render the scene at 10 seconds to a binary PPM |
 | `./playpen --headless` | Run one cycle at full speed and print measurements |
 | `make bench` | Time 100 cycles of physics and control without graphics |
-| `make test` | Run contact, vehicle, sensor, motor fault, choreography, reconstruction and rendering tests |
+| `make test` | Run contact, vehicle, sensor, motor fault, choreography, network, reconstruction and rendering tests |
 | `make clean` | Remove the executable and build products |
 
 The Linux window uses a local X11 or XWayland display directly over a Unix socket. It supports little-endian hosts with a 24-bit display and 32-bit pixel storage. If the window is unavailable, the demo uses the terminal. On Unix with neither a window nor an interactive terminal, it runs headless.
@@ -34,7 +34,7 @@ The Linux window uses a local X11 or XWayland display directly over a Unix socke
 
 After landing, the window switches to the **Gaussian splat viewer**, including with `--once`. Drag with the left mouse button to orbit, the right or middle button to pan, and scroll to zoom. The arrow keys, **WASD** and **+ / −** do the same. Press **R** to reset the view or **Q** or **Escape** to quit. Near walls cut away as you orbit. The terminal fallback only shows the flight.
 
-`RoomScan` reads the quad's 640×480 RGB frames and IMU samples independently of the pilot. It estimates camera motion from the launch pose, mount and IMU, matches color boundaries across views, then fits axis-aligned planes to the room's flat surfaces. Repeated observations become colored, oriented 3D Gaussians. The CPU viewer projects them as ellipses and blends them in depth order. The scan has no access to the simulator's geometry or depth buffer. Expect gaps where the camera had little coverage and occasional depth errors near occlusions or repeated patterns.
+The quad sends RGB frames and IMU samples over simulated Wi-Fi to a **host node**. The node runs `RoomScan` using the delivered samples, launch pose and camera calibration. It estimates camera motion from the IMU, matches color boundaries across views, then fits axis-aligned planes to the room's flat surfaces. Repeated observations become colored, oriented 3D Gaussians. The CPU viewer projects them as ellipses and blends them in depth order. The scan has no access to the simulator's geometry or depth buffer. Expect gaps where the camera had little coverage and occasional depth errors near occlusions or repeated patterns.
 
 Each launch picks a random seed and a fixed camera angle. The seed also sets the prints on the cartons and the stripes on the wall panels. These patterns stay fixed throughout the flight in both views. Use `--seed` to replay the same room and angle, or add `--camera-angle` to change only the view. Angles are relative to the quadcopter body, from 0° forward to 90° straight down. Put these options before the playback or capture command.
 
@@ -46,7 +46,28 @@ Each launch picks a random seed and a fixed camera angle. The seed also sets the
 ./playpen --scenario room --headless
 ```
 
-`--splat` runs the full flight without a window and writes the initial viewer image. `--headless` reports the frame and Gaussian counts alongside the flight measurements.
+`--splat` runs the full flight without a window and writes the initial viewer image. `--headless` reports the host's received samples, dropped frames and Gaussian count alongside the flight measurements.
+
+### Room Wi-Fi
+
+The simulator advances the world and the link in one process. The quad and host are the two simulated network endpoints. No real Wi-Fi adapter, driver setup or sockets are needed. The pilot, onboard preview and `--camera quad` always use the quad's local sensors. The **Host WiFi** panel shows what reached the host.
+
+| Room option | Default | Effect |
+| --- | --- | --- |
+| `--quad-network N` | `1` | Set the quad's network ID. Zero disconnects it. |
+| `--host-network N` | `1` | The host can receive only on the same nonzero ID. |
+| `--publish STREAMS` | `camera,imu` | Share `camera,imu`, `camera`, `imu` or `none`. Reconstruction needs both. |
+| `--wifi-mbps N` | `150` | Set the effective payload rate in whole Mbps, from 1 to 10000. |
+
+The uncompressed 640×480 RGB8 camera at 15 Hz needs about 111 Mbps. The quad sends fresh samples in capture order with their original timestamps. If an upload is still in progress at the next exposure, the quad skips that frame and queues the IMU reading. The host finishes receiving queued samples after landing. The link models transmission time and congestion, without radio interference or protocol overhead.
+
+Try the same flight on a slower link, with a disconnected host or with only the camera published. The last two runs produce zero Gaussians.
+
+```sh
+./playpen --scenario room --seed 42 --wifi-mbps 60 --headless
+./playpen --scenario room --seed 42 --host-network 2 --headless
+./playpen --scenario room --seed 42 --publish camera --headless
+```
 
 ## Sensor scenarios
 
