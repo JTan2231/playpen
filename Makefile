@@ -6,9 +6,9 @@ PHYSICS = build/physics/contacts.o
 VEHICLES = $(PHYSICS) build/robots/vehicles.o
 SCENE = $(VEHICLES) build/demo/scene.o build/demo/render.o
 DEMO = $(SCENE) build/demo/window.o build/demo/main.o
-TESTS = build/tests/contacts build/tests/vehicles build/tests/scene
+TESTS = build/tests/contacts build/tests/vehicles build/tests/scene build/tests/faults
 
-.PHONY: all run test bench clean
+.PHONY: all run faults test bench clean
 all: playpen
 
 playpen: $(DEMO)
@@ -21,12 +21,16 @@ build/%.o: %.cpp
 run: playpen
 	./playpen
 
+faults: playpen
+	./playpen --faults --once
+
 test: $(TESTS)
 	@for t in $^; do ./$$t || exit 1; done
 
 build/tests/contacts: build/tests/contacts.o $(PHYSICS)
 build/tests/vehicles: build/tests/vehicles.o $(VEHICLES)
 build/tests/scene: build/tests/scene.o $(SCENE)
+build/tests/faults: build/tests/faults.o $(VEHICLES) build/demo/scene.o
 $(TESTS):
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@
 

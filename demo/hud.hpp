@@ -19,12 +19,12 @@ inline void text(Color* image, int x, int y, const char* str, Color ink, int siz
         {62,65,81,33,94}, {127,9,25,41,70}, {38,73,73,73,50}, {1,1,127,1,1},
         {63,64,64,64,63}, {31,32,64,32,31}, {63,64,56,64,63}, {99,20,8,20,99},
         {7,8,112,8,7}, {97,81,73,69,67},
-        {0,96,96,0,0}, {96,16,8,4,3}, {}
+        {0,96,96,0,0}, {96,16,8,4,3}, {35,19,8,100,98}, {}
     };
     for (; *str && x+5*size <= width; ++str, x += 6*size) {
         const char c = *str;
         const auto& glyph = font[c >= '0' && c <= '9' ? c-'0' : c >= 'A' && c <= 'Z'
-                                  ? c-'A'+10 : c == '.' ? 36 : c == '/' ? 37 : 38];
+                                  ? c-'A'+10 : c == '.' ? 36 : c == '/' ? 37 : c == '%' ? 38 : 39];
         for (int j = 0; j < 7*size; ++j)
             for (int i = 0; i < 5*size; ++i)
                 if (glyph[i/size] & (1 << (j/size))) image[(y+j)*width + x+i] = ink;
@@ -45,7 +45,17 @@ inline void telemetry(Color* image, const Scene& scene) {
     std::snprintf(number,sizeof number,"%d HZ",Scene::hz);
     text(image,748,25,number,muted);
     rect(840,21,1,21,rule);
-    std::snprintf(number,sizeof number,"%04.1f / %d S",scene.time(),Scene::duration);
+    const auto* preset = scene.scenario;
+    if (preset) {
+        text(image,236,24,preset->title,light);
+        if (preset->mask) {
+            rect(604,26,11,11,0xb8cbff);
+            text(image,623,25,"HEALTHY",0xb8cbff);
+        }
+        std::snprintf(number,sizeof number,"T %05.2f S",scene.time());
+    } else {
+        std::snprintf(number,sizeof number,"%04.1f / %d S",scene.time(),Scene::duration);
+    }
     text(image,864,25,number,light);
     rect(864,47,130,3,rule);
     rect(864,47,int(130*std::clamp(scene.time()/Scene::duration,0.0,1.0)),3,aqua);
@@ -57,22 +67,54 @@ inline void telemetry(Color* image, const Scene& scene) {
         const int x = 28 + 512*side;
         const Color accent = side ? aqua : amber;
         rect(x,584,4,32,accent);
-        text(image,x+17,593,side ? "QUADCOPTER" : "ROVER",accent);
+        text(image,x+17,preset ? 578 : 593,side ? "QUADCOPTER" : "ROVER",accent);
+        constexpr Color fault = 0xff756d;
+        const int start = preset ? (side ? preset->quadStart : preset->roverStart) : 0;
+        const bool active = preset && preset->active(scene.ticks, start);
+        if (preset) {
+            const char* state = "NORMAL";
+            if (active) {
+                int count = 0;
+                for (int i = 0; i < 4; ++i) count += preset->affected(i);
+                std::snprintf(number,sizeof number,"%d OF 4 %s",count,preset->gain ? "WEAK" : "OFF");
+                state = number;
+            } else if (preset->mask && scene.ticks >= start) state = "RESTORED";
+            else if (preset->mask) {
+                std::snprintf(number,sizeof number,"AT %.2f S",start*Scene::dt);
+                state = number;
+            }
+            text(image,x+17,603,state,active ? fault : muted);
+        }
         double rpm = 0;
         for (int i = 0; i < 4; ++i) {
             const double w = side ? scene.quad.speed[i] : std::abs(scene.rover.wheels[i].speed);
             rpm += 0.25*w*30/sim::pi;
             const int h = int(std::min(36.0, w * (side ? 36/robots::Quadcopter::maxSpeed : 1.6)));
-            rect(x+410+12*i,582,7,36,rule);
-            rect(x+410+12*i,618-h,7,h,accent);
+            if (preset) {
+                constexpr const char* labels[] = {"FL","FR","RL","RR"};
+                const bool failed = active && preset->affected(i);
+                const int bar = x+390+23*i;
+                rect(bar,575,12,36,failed ? 0x723738 : rule);
+                rect(bar,611-h,12,h,failed ? fault : accent);
+                text(image,bar,618,labels[i],failed ? fault : light,1);
+            } else {
+                rect(x+410+12*i,582,7,36,rule);
+                rect(x+410+12*i,618-h,7,h,accent);
+            }
         }
-        const double value = side ? std::max(0.0,scene.drone().position.z-scene.drone().half.z)
-                                  : sim::length(scene.car().velocity);
+        const double altitude = scene.drone().position.z;
+        const double value = !side ? sim::length(scene.car().velocity)
+                           : preset ? altitude : std::max(0.0,altitude-scene.drone().half.z);
         std::snprintf(number,sizeof number,side ? "%.2f M" : "%.2f M/S",value);
-        text(image,x+165,580,side ? "HEIGHT" : "SPEED",muted,1);
+        text(image,x+165,580,side ? (preset ? "CENTER Z" : "HEIGHT") : "SPEED",muted,1);
         text(image,x+165,598,number,light);
-        std::snprintf(number,sizeof number,"%.0f RPM",rpm);
-        text(image,x+291,580,side ? "ROTORS" : "WHEELS",muted,1);
+        if (preset) {
+            std::snprintf(number,sizeof number,side ? "%.0f DEG" : "%.2f M",side ? scene.tiltDegrees() : scene.distance);
+            text(image,x+291,580,side ? "TILT" : "COURSE",muted,1);
+        } else {
+            std::snprintf(number,sizeof number,"%.0f RPM",rpm);
+            text(image,x+291,580,side ? "ROTORS" : "WHEELS",muted,1);
+        }
         text(image,x+291,598,number,light);
     }
 }

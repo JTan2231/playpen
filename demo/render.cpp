@@ -8,7 +8,7 @@ using namespace robots;
 namespace {
 
 constexpr Color orange = 0xff7826, teal = 0x08dfcd, rubber = 0x222733, steel = 0x535e6b;
-constexpr Color white = 0xf8fbff;
+constexpr Color white = 0xf8fbff, fault = 0xff5250;
 const Quat sideways = Quat::axisAngle({1,0,0}, pi/2);
 
 Color paint(double x, double y) {
@@ -92,7 +92,7 @@ void ground(Raster& r, const std::vector<Box>& map) {
     }
 }
 
-void drawRover(Raster& r, const Body& b, const Rover& model) {
+void drawRover(Raster& r, const Body& b, const Rover& model, unsigned faults = 0) {
     const Quat q = b.orientation;
     auto part = [&](Vec3 p, Vec3 half, Color c) { r.box(b.localToWorld(p), half, c, q); };
     part({0,0,-0.052}, {0.48,0.24,0.079}, rubber);
@@ -109,21 +109,22 @@ void drawRover(Raster& r, const Body& b, const Rover& model) {
     r.cylinder(b.localToWorld({-0.05,0,0.254}),0.083,0.007,white,q);
 
     for (int i = 0; i < 4; ++i) {
+        const bool failed = faults & (1u << i);
         const auto& wheel = model.wheels[i];
         const Vec3 center = b.localToWorld(Rover::mount(i)) - Vec3{0,0,wheel.extension};
         const Quat steer = q * Quat::axisAngle({0,0,1},wheel.steer);
         const Vec3 outside = steer.rotate({0, i%2 ? -1.0 : 1.0, 0});
         r.cylinder(center, Rover::radius-0.008,0.068,rubber,steer*sideways);
         r.cylinder(center+outside*0.07,0.094,0.008,steel,steer*sideways);
-        r.cylinder(center+outside*0.08,0.053,0.009,orange,steer*sideways);
+        r.cylinder(center+outside*0.08,0.053,0.009,failed ? fault : orange,steer*sideways);
         for (int j = 0; j < 12; ++j) {
             const Quat spin = steer * Quat::axisAngle({0,1,0},wheel.angle + j*pi/6);
-            r.box(center+spin.rotate({0,0,0.15}), {0.022,0.069,0.010}, 0x373f4c, spin);
+            r.box(center+spin.rotate({0,0,0.15}), {0.022,0.069,0.010}, failed ? fault : 0x373f4c, spin);
         }
     }
 }
 
-void drawDrone(Raster& r, const Body& b, const Quadcopter& model) {
+void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned faults = 0) {
     const Quat q = b.orientation;
     for (int sign : {-1,1}) {
         r.box(b.position,{0.35,0.033,0.024},rubber, q * Quat::axisAngle({0,0,1},sign*pi/4));
@@ -135,6 +136,7 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model) {
     r.box(b.localToWorld({0.201,0,0.033}),{0.01,0.036,0.018},white,q);
     r.box(b.localToWorld({0.067,0,0.10}),{0.025,0.098,0.005},white,q);
     for (int i = 0; i < 4; ++i) {
+        const bool failed = faults & (1u << i);
         const Vec3 hub = b.localToWorld(Quadcopter::mount(i));
         const Vec3 up = q.rotate({0,0,1});
         const Quat rot = q * Quat::axisAngle({0,0,1}, model.angle[i]);
@@ -143,8 +145,8 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model) {
             r.cylinder(hub,Quadcopter::propRadius,0,rubber,q,0.25);
         r.box(hub + 0.009*up,{Quadcopter::propRadius,0.022,0.006},rubber,rot);
         for (double x : {-0.16,0.16})
-            r.box(hub + rot.rotate({x,0,0.012}),{0.018,0.022,0.004},teal,rot);
-        r.cylinder(hub+0.019*up,0.033,0.018,i < 2 ? white : teal,q);
+            r.box(hub + rot.rotate({x,0,0.012}),{0.018,0.022,0.004},failed ? fault : teal,rot);
+        r.cylinder(hub+0.019*up,0.033,0.018,failed ? fault : (i < 2 ? white : teal),q);
     }
 }
 
@@ -183,8 +185,8 @@ Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*
 }
 
 // The camera and scenery never move. Save and restore only the patches
-// containing the two robots and their shadows, even when the patches overlap.
-const Color* Renderer::frame(const Scene& scene) {
+// containing robots and their shadows, even when the patches overlap.
+const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
     struct Patch { int l,t,r,b; };
     auto patch = [](Vec3 p) {
         Vec3 hi = project(p);
@@ -195,29 +197,50 @@ const Color* Renderer::frame(const Scene& scene) {
                      std::clamp(int(lo.x/2)+74, 0, width),
                      std::clamp(int(std::max(hi.y,lo.y)/2)+64, 0, height)};
     };
-    Patch areas[] = {patch(scene.car().position),patch(scene.drone().position)};
+    // Suppress the reference near coincidence (about one screen pixel).
+    const bool ghostCar = healthy && length(healthy->car().position - scene.car().position) > 0.02;
+    const bool ghostDrone = healthy && length(healthy->drone().position - scene.drone().position) > 0.02;
+    Patch areas[] = {patch(scene.car().position), patch(scene.drone().position),
+                     ghostCar ? patch(healthy->car().position) : Patch{},
+                     ghostDrone ? patch(healthy->drone().position) : Patch{}};
+    auto rows = [&](auto visit) {
+        for (auto a : areas)
+            for (int y = 2*a.t; y < 2*a.b; ++y)
+                visit(raster.samples.data() + y*pitch + 2*a.l, 2*(a.r-a.l));
+    };
     pixels = background;
     saved.clear();
-    for (auto area : areas) {
-        for (int y = 2*area.t; y < 2*area.b; ++y) {
-            const auto row = raster.samples.begin() + y*pitch;
-            saved.insert(saved.end(),row + 2*area.l,row + 2*area.r);
-        }
+    rows([&](Sample* row, int n) { saved.insert(saved.end(),row,row+n); });
+    if (ghostCar || ghostDrone) {
+        if (ghostCar) drawRover(raster,healthy->car(),healthy->rover);
+        if (ghostDrone) drawDrone(raster,healthy->drone(),healthy->quad);
+        // Tint only visible reference geometry. Restoring depth prevents double
+        // blending on overlaps and keeps the real robots in the foreground.
+        auto base = saved.begin();
+        rows([&](Sample* row, int n) {
+            for (int i = 0; i < n; ++i, ++base) {
+                Sample& s = row[i];
+                if (s.depth <= base->depth) continue;
+                const auto value = std::max(s.rgb >> 16, (s.rgb >> 8) & 255);
+                const Color tint = mix(0x12194b, 0xd2e1ff, value/255.0);
+                s = {mix(base->rgb, tint, 0.68), base->depth};
+            }
+        });
     }
     shadow(raster,scene.car().position,false);
     shadow(raster,scene.drone().position,true);
-    drawRover(raster,scene.car(),scene.rover);
-    drawDrone(raster,scene.drone(),scene.quad);
+    const auto* p = scene.scenario;
+    const unsigned wheels = p && p->active(scene.ticks,p->roverStart) ? p->mask : 0;
+    const unsigned rotors = p && p->active(scene.ticks,p->quadStart) ? p->mask : 0;
+    drawRover(raster,scene.car(),scene.rover,wheels);
+    drawDrone(raster,scene.drone(),scene.quad,rotors);
     for (auto area : areas)
         raster.resolve(pixels.data(), area.l, area.t, area.r, area.b);
     auto src = saved.begin();
-    for (auto area : areas) {
-        for (int y = 2*area.t; y < 2*area.b; ++y) {
-            int n = 2*(area.r-area.l);
-            std::copy_n(src,n,raster.samples.begin() + y*pitch + 2*area.l);
-            src += n;
-        }
-    }
+    rows([&](Sample* row, int n) {
+        std::copy_n(src,n,row);
+        src += n;
+    });
     telemetry(pixels.data(),scene);
     return pixels.data();
 }

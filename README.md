@@ -15,15 +15,47 @@ The demo loops. Press **Q** or **Escape** in the window, or **Ctrl+C** in the te
 | Command | Result |
 | --- | --- |
 | `make` | Build `./playpen` |
+| `make faults` | Play the healthy run and seven motor fault cases once |
 | `./playpen --once` | Play one cycle and exit |
 | `./playpen --terminal` | Force the lower-resolution ANSI true-color view |
 | `./playpen --frame 10 > shot.ppm` | Render the scene at 10 seconds to a binary PPM |
 | `./playpen --headless` | Run one cycle at full speed and print measurements |
 | `make bench` | Time 100 cycles of physics and control without graphics |
-| `make test` | Run contact, vehicle, flight, choreography and rendering tests |
+| `make test` | Run contact, vehicle, flight, motor fault, choreography and rendering tests |
 | `make clean` | Remove the executable and build products |
 
 The Linux window uses a local X11 or XWayland display directly over a Unix socket. It supports little-endian hosts with a 24-bit display and 32-bit pixel storage. If the window is unavailable, the demo uses the terminal. On Unix with neither a window nor an interactive terminal, it runs headless.
+
+## Motor fault scenarios
+
+Run `make faults` for eight short comparisons on the original course. Each case starts from the same initial state and keeps both controllers running. The first seven clips show seconds 0–8. The last shows seconds 16–24 as the vehicles approach the same bend. The clock always shows simulation time.
+
+The orange rover and turquoise quadcopter share the course. Pale blue copies show where each healthy robot would be at the same instant. They run in a separate world and disappear when the vehicles coincide. Red treads or rotor tips mark the affected motors. The matching speed bars show how fast each wheel or rotor is actually turning. In the terminal, an asterisk marks an active fault.
+
+| Name | Fault on each robot | What to watch |
+| --- | --- | --- |
+| `healthy` | None | At 8 s the rover has covered 16.54 m and the quadcopter is flying across the course. |
+| `weak` | Front left at 80% from 0.65 s | The rover trails by 8 cm at 8 s. The quadcopter flies about 35 cm lower. |
+| `short` | Front left out for 400 ms | The rover loses 18 cm by 8 s. The quadcopter clips the wall but regains its path. |
+| `long` | Front left out for 600 ms | The rover loses 24 cm by 8 s. The quadcopter hits the floor and wall and ends up on its side. |
+| `single` | Front left out for the rest of the run | The unpowered wheel rolls along. The quadcopter tips against the wall. |
+| `left` | Both left motors out | The rover follows the bend on right-side drive. The quadcopter tilts about 58° at 3.75 s. |
+| `diagonal` | Front left and rear right out | The rover falls about as far behind as in `left`. The quadcopter turns as it falls, with only 6° of tilt at 3.75 s. |
+| `blackout` | All four motors on each robot out at 18 s | The quadcopter hits the rover near 18.4 s. Without motor braking, the rover passes its stopping point by 6.25 m at 24 s. |
+
+For `short`, `long`, `single`, `left` and `diagonal`, the rover loses power at launch (0.65 s) and the quadcopter loses power in flight (3.20 s). The two start times expose the effect on acceleration and airborne stability. These outcomes depend on the flight path, obstacles and controller. The two dropout lengths do not establish a general recovery threshold.
+
+```sh
+./playpen --faults                       # Loop the reel
+./playpen --faults --headless            # Compare all cases at fixed times
+./playpen --scenario short --once        # Watch one full 24 s run
+./playpen --scenario left --frame 3.75 > left.ppm
+./playpen --scenario diagonal --frame 3.75 > diagonal.ppm
+```
+
+In [demo/scenarios.hpp](demo/scenarios.hpp), each preset selects front left (FL), front right (FR), rear left (RL) or rear right (RR) motors. The gain scales each selected motor's bounded command, including braking torque on the rover. On the quadcopter it scales target rotor speed. For the same original command, 80% speed gives 64% steady thrust. The controller can still change its commands. Zero torque allows the wheel to roll, and a zero speed target lets a rotor spin down. Steering stays active. The simulation models neither seized bearings nor crash damage.
+
+In these comparisons, course progress follows the rover's rear axle. Quadcopter altitude is the height of its body center above the floor. Tilt is the angle between the body’s up axis and vertical, so turning about vertical alone adds no tilt.
 
 ## Change the simulation
 

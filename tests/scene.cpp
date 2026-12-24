@@ -30,6 +30,17 @@ int main() {
     scene.world.bodies[0].position = {-15,0,0};
     scene.world.bodies[1].position = {7,0,10};
     display.frame(scene);
+    // The reference belongs to another world. It appears when positions
+    // diverge and disappears without changing subsequent frames.
+    demo::Scene damaged(demo::findScenario("left")), healthy;
+    while (damaged.ticks < 4*demo::Scene::hz) {
+        damaged.step();
+        healthy.step();
+    }
+    frame = display.frame(damaged);
+    const std::vector<demo::Color> plain(frame,frame + demo::width*demo::height);
+    assert(!std::equal(plain.begin(),plain.end(),display.frame(damaged,&healthy)));
+    assert(std::equal(plain.begin(),plain.end(),display.frame(damaged,&damaged)));
     // Redrawing the opening pose must leave no trails from previous frames.
     assert(std::equal(initial.begin(),initial.end(),display.frame(reset)));
     std::puts("Choreography and rendering tests passed");

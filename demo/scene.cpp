@@ -16,7 +16,7 @@ Vec3 course(double distance) {
     return sign * Vec3{straight/2 + bend*std::sin(a), -bend*std::cos(a), 0};
 }
 
-Scene::Scene() {
+Scene::Scene(const Scenario* preset) : scenario(preset) {
     world.obstacles = {
         {{0, 0, -0.12}, {5.65, 3.25, 0.12}, 1.0},    // ground
         {{-0.48, 0.58, 0.37}, {0.86, 0.23, 0.37}},  // short wall
@@ -49,7 +49,9 @@ static void drive(Scene& scene) {
         const double speed = cruise * std::hypot(1 - m.y*curvature, (m.x + Rover::axle)*curvature);
         torque[i] = 1.65 * (speed - Rover::radius*scene.rover.wheels[i].speed);
     }
-    if (scene.time() < 0.65) torque = {};
+    if (scene.ticks < launch) torque = {};
+    if (const auto* preset = scene.scenario)
+        preset->apply(torque, scene.ticks, preset->roverStart, Rover::maxTorque);
     scene.rover.drive(b, scene.world.obstacles, torque, steer, Scene::dt);
 }
 
@@ -104,7 +106,9 @@ static Motors pilot(const Body& b, Vec3 gravity, double t) {
 
 void Scene::step() {
     drive(*this);
-    quad.fly(world.bodies[1], pilot(drone(), world.gravity, time()), dt);
+    auto command = pilot(drone(), world.gravity, time());
+    if (scenario) scenario->apply(command, ticks, scenario->quadStart, Quadcopter::maxSpeed);
+    quad.fly(world.bodies[1], command, dt);
     world.step(dt);
     ++ticks;
 }

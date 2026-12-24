@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <thread>
 #if defined(__unix__) || defined(__APPLE__)
@@ -36,11 +37,61 @@ int headless(int runs) {
     return 0;
 }
 
-int snapshot(double time) {
-    Scene s;
-    while (s.ticks < std::lround(time*Scene::hz)) s.step();
-    Renderer renderer(s);
-    const Color* pixels = renderer.frame(s);
+// Use the same checkpoints for every scenario, including the full run
+// after the excerpt shown in the reel.
+int report(const Scenario* selected) {
+    std::puts("            Rover course (m)    Quad tilt     Quad center Z (m)    Rover at 24 s"
+              "\nCase          2 s      8 s       3.75 s         4 s      8 s       course   speed");
+    for (const auto& preset : scenarios) {
+        if (selected && &preset != selected) continue;
+        Scene s(&preset);
+        auto advance = [&](int ms) { while (s.ticks < ticksAt(ms)) s.step(); };
+        advance(2000);
+        const double launchDistance = s.distance;
+        advance(3750);
+        const double tilt = s.tiltDegrees();
+        advance(4000);
+        const double z = s.drone().position.z;
+        advance(8000);
+        std::printf("%-10s %6.2f   %6.2f     %6.1f deg      %6.2f   %6.2f",preset.id,
+                    launchDistance,s.distance,tilt,z,s.drone().position.z);
+        advance(Scene::duration*1000);
+        std::printf("      %5.2f m  %.2f m/s\n",s.distance,sim::length(s.car().velocity));
+    }
+    return 0;
+}
+
+// The reference advances in an independent world, so it cannot collide
+// with the real robots. Ordinary demo playback only steps one world.
+struct Playback {
+    Scene scene, healthy;
+    bool compare;
+    int stop;
+
+    Playback(const Scenario* preset, bool reel) : scene(preset), compare(preset && preset->mask) {
+        constexpr int clip = 8 * Scene::hz;
+        const int end = Scene::duration * Scene::hz;
+        stop = reel && preset->quadStart < clip ? clip : end;
+        if (reel) advance(stop - clip);
+    }
+
+    void advance(int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            scene.step();
+            if (compare) healthy.step();
+        }
+    }
+
+    const Color* frame(Renderer& renderer) const {
+        return renderer.frame(scene, compare ? &healthy : nullptr);
+    }
+};
+
+int snapshot(double time, const Scenario* preset) {
+    Playback run(preset,false);
+    run.advance(std::lround(time*Scene::hz));
+    Renderer renderer(run.scene);
+    const Color* pixels = run.frame(renderer);
     std::printf("P6\n%d %d\n255\n",width,height);
     for (int y = 0; y < height; ++y) {
         unsigned char row[3*width];
@@ -85,37 +136,46 @@ void terminal(const Color* pixels, const Scene& scene) {
     std::snprintf(buf,sizeof buf,"%4.1f s   Rover %.2f m/s   Drone %.2f m   Ctrl+C to exit",
                   scene.time(),sim::length(scene.car().velocity),
                   std::max(0.0,scene.drone().position.z-scene.drone().half.z));
+    if (const auto* p = scene.scenario) {
+        std::snprintf(buf,sizeof buf,"%5.2f s  %-27s Rover %.2f m/s%s  Quad %.2f m%s",
+                      scene.time(),p->title,sim::length(scene.car().velocity),
+                      p->active(scene.ticks,p->roverStart) ? " *" : "  ",scene.drone().position.z,
+                      p->active(scene.ticks,p->quadStart) ? " *" : "  ");
+    }
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
     std::fputs(out.c_str(),stdout);
     std::fflush(stdout);
 }
 
-int play(bool useTerminal, bool once) {
+int play(bool useTerminal, bool once, const Scenario* preset, bool reel) {
     Window window;
     if (!useTerminal && !window.open(width,height,"Playpen | Robotics")) {
 #if defined(__unix__) || defined(__APPLE__)
         if (!isatty(STDOUT_FILENO)) {
             std::fprintf(stderr,"No local display or terminal. Running headless.\n");
-            return headless(1);
+            return reel || preset ? report(preset) : headless(1);
         }
 #endif
         useTerminal = true;
     }
     std::signal(SIGINT, [](int) { quit = 1; });
     std::signal(SIGTERM, [](int) { quit = 1; });
-    Scene scene;
-    Renderer renderer(scene);
+    std::size_t index = 0;
+    auto nextRun = [&] { return Playback(reel ? &scenarios[index] : preset,reel); };
+    auto run = nextRun();
+    Renderer renderer(run.scene);
     const int fps = useTerminal ? 24 : 60;
     if (useTerminal) std::fputs("\033[?1049h\033[?25l",stdout);
     auto deadline = Clock::now();
     while (!quit) {
-        const Color* pixels = renderer.frame(scene);
-        if (useTerminal) terminal(pixels,scene);
+        const Color* pixels = run.frame(renderer);
+        if (useTerminal) terminal(pixels,run.scene);
         else if (!window.present(pixels)) break;
-        for (int n = 0; n < Scene::hz/fps; ++n) scene.step();
-        if (scene.ticks == Scene::duration * Scene::hz) {
-            if (once) break;
-            scene = Scene{};
+        run.advance(Scene::hz/fps);
+        if (run.scene.ticks == run.stop) {
+            if (reel) index = (index + 1) % std::size(scenarios);
+            if (once && index == 0) break;
+            run = nextRun();
         }
         deadline += std::chrono::nanoseconds(1000000000/fps);
         std::this_thread::sleep_until(deadline);
@@ -127,21 +187,37 @@ int play(bool useTerminal, bool once) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 1) return play(false,false);
-    auto option = [&](const char* name) { return std::strcmp(argv[1],name) == 0; };
-    if (argc == 2 && option("--once")) return play(false,true);
-    if (argc == 2 && option("--terminal")) return play(true,false);
-    if (argc == 2 && option("--headless")) return headless(1);
-    if (argc == 3) {
+    auto option = [&](const char* name) { return argc > 1 && std::strcmp(argv[1],name) == 0; };
+    const bool reel = option("--faults");
+    const Scenario* preset = nullptr;
+    if (reel) {
+        ++argv;
+        --argc;
+    } else if (option("--scenario")) {
+        if (argc < 3 || !(preset = findScenario(argv[2]))) {
+            std::fprintf(stderr,"Expected a scenario name. See ./playpen --help for the list.\n");
+            return 1;
+        }
+        argv += 2;
+        argc -= 2;
+    }
+    if (argc == 1 || (argc == 2 && (option("--once") || option("--terminal"))))
+        return play(option("--terminal"),option("--once"),preset,reel);
+    if (argc == 2 && option("--headless")) return reel || preset ? report(preset) : headless(1);
+    if (argc == 3 && !reel) {
         char* end;
         double n = std::strtod(argv[2],&end);
         if (end != argv[2] && !*end) {
-            if (option("--frame") && n >= 0 && n <= Scene::duration) return snapshot(n);
-            if (option("--headless") && n >= 1 && n <= 10000 && n == std::floor(n))
+            if (option("--frame") && n >= 0 && n <= Scene::duration) return snapshot(n,preset);
+            if (!preset && option("--headless") && n >= 1 && n <= 10000 && n == std::floor(n))
                 return headless(int(n));
         }
     }
-    std::puts("Usage: ./playpen [--once | --terminal | --headless [runs] | --frame seconds > shot.ppm]\n"
-              "Default: loop the 24 s demo. Quit with Q or Escape, or Ctrl+C in a terminal.");
+    std::puts("Usage: ./playpen [--once | --terminal | --headless [runs] | --frame seconds]\n"
+              "       ./playpen --faults [--once | --terminal | --headless]\n"
+              "       ./playpen --scenario NAME [--once | --terminal | --headless | --frame seconds]\n"
+              "Default: loop the 24 s demo. --faults plays eight seconds per case.\n"
+              "Quit with Q or Escape, or Ctrl+C in a terminal. --frame writes PPM to stdout.");
+    for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 }

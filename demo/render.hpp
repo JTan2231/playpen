@@ -8,7 +8,7 @@ namespace demo {
 class Renderer {
 public:
     explicit Renderer(const Scene& scene);
-    const Color* frame(const Scene& scene);
+    const Color* frame(const Scene& scene, const Scene* healthy = nullptr);
 
 private:
     Raster raster;
