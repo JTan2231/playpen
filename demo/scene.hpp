@@ -1,15 +1,9 @@
 #pragma once
 
-#include "../physics/world.hpp"
+#include "control.hpp"
 #include "scenarios.hpp"
 
 namespace demo {
-
-constexpr double startLine = 1.45;
-constexpr double bend = 2.05, straight = 4.8;
-constexpr double lap = 2*straight + 2*sim::pi*bend;
-constexpr sim::Vec3 pad{-2.35, 0, 0};
-sim::Vec3 course(double distance);
 
 struct Scene {
     static constexpr int hz = tickRate, duration = 24;
@@ -32,6 +26,11 @@ struct Scene {
         return std::acos(std::clamp(up,-1.0,1.0))*180/sim::pi;
     }
     void step();
+
+private:
+    Driver driver;
+    Pilot pilot;
+    void sampleSensors();
 };
 
 } // namespace demo

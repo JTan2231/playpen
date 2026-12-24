@@ -71,7 +71,7 @@ void Rover::drive(Body& b, const std::vector<Box>& terrain, const Motors& torque
 }
 
 Body Quadcopter::chassis(Vec3 start) {
-    return Body(1.3, {0.39, 0.39, 0.095}, start);
+    return Body(mass, {0.39, 0.39, halfHeight}, start);
 }
 
 Vec3 Quadcopter::mount(int i) {

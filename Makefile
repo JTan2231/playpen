@@ -4,9 +4,10 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic
 
 PHYSICS = build/physics/contacts.o
 VEHICLES = $(PHYSICS) build/robots/vehicles.o
-SCENE = $(VEHICLES) build/demo/scene.o build/demo/render.o
-DEMO = $(SCENE) build/demo/window.o build/demo/main.o
-TESTS = build/tests/contacts build/tests/vehicles build/tests/scene build/tests/faults
+SCENE = $(VEHICLES) build/robots/camera.o build/demo/control.o build/demo/scene.o
+DEMO = $(SCENE) build/demo/render.o build/demo/window.o build/demo/main.o
+TESTS = build/tests/contacts build/tests/vehicles build/tests/streams build/tests/camera \
+        build/tests/scene build/tests/faults
 
 .PHONY: all run faults test bench clean
 all: playpen
@@ -29,8 +30,10 @@ test: $(TESTS)
 
 build/tests/contacts: build/tests/contacts.o $(PHYSICS)
 build/tests/vehicles: build/tests/vehicles.o $(VEHICLES)
-build/tests/scene: build/tests/scene.o $(SCENE)
-build/tests/faults: build/tests/faults.o $(VEHICLES) build/demo/scene.o
+build/tests/streams: build/tests/streams.o
+build/tests/camera: build/tests/camera.o build/robots/camera.o
+build/tests/scene: build/tests/scene.o $(SCENE) build/demo/render.o
+build/tests/faults: build/tests/faults.o $(SCENE)
 $(TESTS):
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@
 

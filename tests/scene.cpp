@@ -2,7 +2,41 @@
 #include <cassert>
 #include <cstdio>
 
+static void sensorFeedback() {
+    using namespace demo;
+    Scene reference;
+    assert(reference.rover.sensors.latest(imu).tick == 0);
+    assert(reference.quad.sensors.latest(camera).tick == 0);
+    while (reference.ticks < 2*Scene::hz) reference.step();
+
+    // Move each robot sideways relative to a visible landmark without
+    // changing its velocity. Neither IMU can sense a position offset.
+    Scene shifted = reference;
+    shifted.world.bodies[0].position.y += 0.12;
+    shifted.world.bodies[1].position.x += 0.12;
+    const int lastFrame = reference.ticks;
+    const int nextFrame = lastFrame + Scene::hz/15;
+    while (shifted.ticks < nextFrame) {
+        assert(shifted.rover.sensors.latest(camera).tick == lastFrame);
+        assert(shifted.quad.sensors.latest(camera).tick == lastFrame);
+        reference.step();
+        shifted.step();
+        assert(shifted.rover.sensors.latest(imu).tick == shifted.ticks);
+        assert(shifted.quad.sensors.latest(imu).tick == shifted.ticks);
+        assert(std::abs(shifted.rover.wheels[0].steer - reference.rover.wheels[0].steer) < 1e-9);
+        assert(std::abs(shifted.quad.speed[0] - reference.quad.speed[0]) < 1e-9);
+    }
+    // The next commands should now respond to the new views.
+    assert(shifted.rover.sensors.latest(camera).tick == nextFrame);
+    assert(shifted.quad.sensors.latest(camera).tick == nextFrame);
+    shifted.step();
+    reference.step();
+    assert(shifted.rover.wheels[0].steer < reference.rover.wheels[0].steer - 0.01);
+    assert(std::abs(shifted.quad.speed[0] - reference.quad.speed[0]) > 0.01);
+}
+
 int main() {
+    sensorFeedback();
     demo::Scene scene;
     demo::Renderer display(scene);
     const auto* frame = display.frame(scene);

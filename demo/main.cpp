@@ -32,7 +32,7 @@ int headless(int runs) {
     double seconds = std::chrono::duration<double>(Clock::now() - start).count();
     const int steps = runs * Scene::duration * Scene::hz;
     std::printf("Rover %.2f m along course, peak quadcopter height %.2f m\n"
-                "%d steps in %.3f s, %.0f steps/s (%.2f us/step, physics + control)\n",
+                "%d steps in %.3f s, %.0f steps/s (%.2f us/step, physics + sensors + control)\n",
                 distance,peak,steps,seconds,steps/seconds,1e6*seconds/steps);
     return 0;
 }
@@ -104,6 +104,16 @@ int snapshot(double time, const Scenario* preset) {
         if (std::fwrite(row,1,sizeof row,stdout) != sizeof row) return 1;
     }
     return 0;
+}
+
+int cameraSnapshot(double time, const Scenario* preset, bool rover) {
+    Scene scene(preset);
+    const int tick = std::lround(time*Scene::hz);
+    while (scene.ticks < tick) scene.step();
+    const auto& sensors = rover ? scene.rover.sensors : scene.quad.sensors;
+    const auto& frame = sensors.latest(camera).value;
+    std::printf("P6\n%d %d\n255\n",frame.width,frame.height);
+    return std::fwrite(frame.pixels.data(),1,frame.pixels.size(),stdout) == frame.pixels.size() ? 0 : 1;
 }
 
 // Small true-color terminal fallback for machines without a local X server.
@@ -204,11 +214,18 @@ int main(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && (option("--once") || option("--terminal"))))
         return play(option("--terminal"),option("--once"),preset,reel);
     if (argc == 2 && option("--headless")) return reel || preset ? report(preset) : headless(1);
-    if (argc == 3 && !reel) {
+    if (!reel && (argc == 3 || (argc == 4 && option("--camera")))) {
+        const char* number = argv[argc-1];
         char* end;
-        double n = std::strtod(argv[2],&end);
-        if (end != argv[2] && !*end) {
-            if (option("--frame") && n >= 0 && n <= Scene::duration) return snapshot(n,preset);
+        double n = std::strtod(number,&end);
+        if (end != number && !*end) {
+            if (n >= 0 && n <= Scene::duration) {
+                if (option("--frame")) return snapshot(n,preset);
+                if (argc == 4) {
+                    if (!std::strcmp(argv[2],"rover")) return cameraSnapshot(n,preset,true);
+                    if (!std::strcmp(argv[2],"quad")) return cameraSnapshot(n,preset,false);
+                }
+            }
             if (!preset && option("--headless") && n >= 1 && n <= 10000 && n == std::floor(n))
                 return headless(int(n));
         }
@@ -216,8 +233,9 @@ int main(int argc, char** argv) {
     std::puts("Usage: ./playpen [--once | --terminal | --headless [runs] | --frame seconds]\n"
               "       ./playpen --faults [--once | --terminal | --headless]\n"
               "       ./playpen --scenario NAME [--once | --terminal | --headless | --frame seconds]\n"
+              "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
               "Default: loop the 24 s demo. --faults plays eight seconds per case.\n"
-              "Quit with Q or Escape, or Ctrl+C in a terminal. --frame writes PPM to stdout.");
+              "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 }
