@@ -150,29 +150,32 @@ Levels consensus(Levels& samples) {
 
 } // namespace
 
-void RoomScan::read(const robots::Sample<robots::ImuReading>& motion,
-                    const robots::Sample<RgbFrame>* image) {
+std::optional<int> RoomScan::read(const robots::Sample<robots::ImuReading>& motion,
+                                  const robots::Sample<RgbFrame>* image) {
     pose.update(motion);
-    if (!image || image->tick != motion.tick) return;
+    if (!image || image->tick != motion.tick) return std::nullopt;
     const auto& frame = *image;
-    if (frame.tick <= pose.frameTick || frame.tick != pose.tick) return;
+    if (frame.tick <= pose.frameTick || frame.tick != pose.tick) return std::nullopt;
     pose.frameTick = frame.tick;
     ++frameCount;
     const Vec3 origin = pose.position + pose.orientation.rotate(lens.offset);
     // Wait for parallax. Use two supporting views on opposite sides
     // of the reference frame without storing a flight's worth of RGB.
-    if (!views.empty() && length(origin-views.back().origin) < 0.16) return;
+    if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;
     views.push_back({origin, pose.orientation*lens.rotation, frame.tick, frame.value});
-    if (views.size() == 5) {
-        reconstruct();
-        views.pop_front();
-    }
+    if (views.size() < 5) return std::nullopt;
+    const int tick = views[2].tick;
+    const bool usable = reconstruct();
+    views.pop_front();
+    if (usable) return tick;
+    return std::nullopt;
 }
 
-void RoomScan::reconstruct() {
+bool RoomScan::reconstruct() {
     const auto& ref = views[2];
     const auto& image = ref.image;
     const Rays ray(ref.rotation);
+    const auto first = patches.size();
 
     // Flood fill constant-color regions. Fitting their boundaries together
     // lets even the untextured interiors contribute observations.
@@ -227,90 +230,52 @@ void RoomScan::reconstruct() {
         for (int i : region)
             if ((i%w)%2 == 0 && (i/w)%2 == 0) patches.back().pixels.push_back(i);
     }
+
+    // Score only this keyframe, using plane consensus available so far.
+    // A coarser pixel stride suffices for the 10 cm discovery cells.
+    survey.beginView(ref.origin,ref.rotation);
+    bool usable = false;
+    sampleSurfaces(first,4,[&](const Patch& patch, Vec3 point, int sign, double) {
+        usable = true;
+        survey.observe(point,patch.axis,sign);
+    });
+    return usable;
 }
 
-// Estimate coverage without rebuilding the splats in flight. Bin a subset
-// of triangulated floor and lid points, counting each keyframe only once.
-void RoomScan::observe(const Patch& patch) {
-    if (patch.axis != 2 || patch.level >= patch.origin.z) return;
-    const Rays ray(patch.rotation);
-    for (std::size_t i = 0; i < patch.pixels.size(); i += 16) {
-        const int index = patch.pixels[i];
-        const Vec3 r = ray(index%w,index/w);
-        if (r.z > -0.12) continue;
-        const double distance = (patch.level-patch.origin.z)/r.z;
-        if (distance < 0.4 || distance > 14) continue;
-        const Vec3 point = patch.origin + distance*r;
-        const int x = nx + int(std::floor(point.x/tile)), y = ny + int(std::floor(point.y/tile));
-        if (x < 0 || x >= 2*nx || y < 0 || y >= 2*ny) continue;
-        auto& cell = coverage[y*2*nx+x];
-        if (cell.tick != patch.tick) {
-            cell.tick = patch.tick;
-            ++cell.views;
-        }
-    }
-}
+ScanPlan RoomScan::plan() const {
+    ScanPlan best{{pose.frameTick,0,0},0};
+    if (!survey.total()) return best;
 
-// A tile contributes its remaining view deficit if its center projects
-// inside the camera. Approximate the survey region by the launch plane.
-int RoomScan::gain(Vec3 origin, Quat view) const {
-    int score = 0;
-    for (int y = 0; y < 2*ny; ++y) {
-        for (int x = 0; x < 2*nx; ++x) {
-            const int missing = requiredViews - coverage[y*2*nx+x].views;
-            if (missing <= 0) continue;
-            const Vec3 point{(x-nx+0.5)*tile,(y-ny+0.5)*tile,0};
-            const Vec3 p = view.inverseRotate(point-origin);
-            if (std::abs(p.y) <= p.x && std::abs(p.z) <= (h*0.5/focal)*p.x)
-                score += missing;
-        }
-    }
-    return score;
-}
-
-ScanHint RoomScan::hint() {
-    ScanHint best{pose.frameTick,0,0};
-    if (patches.empty()) return best;
-    for (; nextPatch < patches.size(); ++nextPatch) observe(patches[nextPatch]);
-
-    // Look half a second ahead. A shallow mount needs less yaw and more
-    // clearance to keep the ceiling in view when the upper sixth of the
-    // frame points above the horizon.
+    // Project each candidate half a second ahead along the estimated
+    // flight path. Include the nominal view and prefer it on ties.
     const Vec3 ahead = pose.position + 0.5*pose.velocity;
-    const double inward = std::atan2(-ahead.y,-ahead.x);
+    const double inward = std::atan2(-ahead.y,roomRadiusX-ahead.x);
     const double down = -lens.rotation.rotate({1,0,0}).z;
-    const double turn = (pi/3)*down*down;
+    const double turn = (pi/3)*std::max(0.25,down*down);
     const bool overhead = lens.rotation.rotate(robots::Camera::ray(w/2,h/6)).z > 0;
     const double high = overhead ? 0.6 : 1.0;
-    int most = 0;
-    for (double climb : {high/2,high}) {
+    for (double climb : {0.0,high/2,high}) {
         for (double yaw : {0.0,-turn,turn}) {
             const Quat body = Quat::axisAngle({0,0,1},inward+yaw);
             const Vec3 origin = Vec3{ahead.x,ahead.y,roomHeight+climb} + body.rotate(lens.offset);
-            const int score = gain(origin,body*lens.rotation);
-            if (score > most) {
-                most = score;
-                best = {pose.frameTick,climb,yaw};
-            }
+            const int score = survey.score(origin,body*lens.rotation);
+            if (score > best.score) best = {{pose.frameTick,climb,yaw},score};
         }
     }
     return best;
 }
 
-std::vector<Gaussian> RoomScan::splats() const {
+// Use the same plane support test for online discovery and the final model.
+template<class F>
+void RoomScan::sampleSurfaces(std::size_t first, int stride, F emit) const {
+    if (first == patches.size()) return;
     std::unordered_map<Color,Levels> groups;
     for (const auto& patch : patches)
         groups[patch.color][patch.axis].push_back(patch.level);
     for (auto& group : groups) group.second = consensus(group.second);
 
-    struct Cell {
-        Vec3 sum, normal;
-        Color color = 0;
-        double footprint = 0;
-        int tick = -1, views = 0;
-    };
-    std::unordered_map<std::uint64_t,Cell> cells;
-    for (const auto& patch : patches) {
+    for (auto i = first; i < patches.size(); ++i) {
+        const auto& patch = patches[i];
         const int axis = patch.axis;
         const auto& levels = groups.at(patch.color)[axis];
         auto error = [&](double level) { return std::abs(level-patch.level); };
@@ -318,31 +283,44 @@ std::vector<Gaussian> RoomScan::splats() const {
             [&](double a, double b) { return error(a) < error(b); });
         if (nearest == levels.end() || error(*nearest) > 0.09) continue;
         const double offset = *nearest-patch.origin[axis];
-        Vec3 normal;
-        normal[axis] = offset > 0 ? -1 : 1;
         const Rays ray(patch.rotation);
         for (int index : patch.pixels) {
-            const Vec3 r = ray(index%w,index/w);
+            const int x = index%w, y = index/w;
+            if (x%stride || y%stride) continue;
+            const Vec3 r = ray(x,y);
             if (std::abs(r[axis]) < 0.12) continue;
             const double distance = offset/r[axis];
             if (distance < 0.4 || distance > 14) continue;
             const Vec3 point = patch.origin + distance*r;
-            // Merge observations by position and orientation. Repeated
-            // pixels in one exposure count as only one independent vote.
-            std::uint64_t key = 2*axis + (offset > 0);
-            for (int j = 0; j < 3; ++j)
-                key = (key << 16) | std::uint16_t(std::lround(point[j]/spacing));
-            auto& cell = cells[key];
-            if (cell.tick == patch.tick) continue;
-            cell.tick = patch.tick;
-            cell.normal = normal;
-            cell.sum += point;
             // Project the area of a 2x2 pixel sample onto its plane.
             const double step = 2*distance/focal;
-            cell.footprint += step*step/std::abs(r[axis]);
-            cell.color = mix(cell.color,patch.color,1.0/++cell.views);
+            emit(patch,point,offset > 0 ? -1 : 1,step*step/std::abs(r[axis]));
         }
     }
+}
+
+std::vector<Gaussian> RoomScan::splats() const {
+    struct Cell {
+        Vec3 sum, normal;
+        Color color = 0;
+        double footprint = 0;
+        int tick = -1, views = 0;
+    };
+    std::unordered_map<std::uint64_t,Cell> cells;
+    sampleSurfaces(0,2,[&](const Patch& patch, Vec3 point, int sign, double footprint) {
+        // Merge observations by position and orientation. Repeated
+        // pixels in one exposure count as only one independent vote.
+        std::uint64_t key = 2*patch.axis + (sign < 0);
+        for (int j = 0; j < 3; ++j)
+            key = (key << 16) | std::uint16_t(std::lround(point[j]/spacing));
+        auto& cell = cells[key];
+        if (cell.tick == patch.tick) return;
+        cell.tick = patch.tick;
+        cell.normal[patch.axis] = sign;
+        cell.sum += point;
+        cell.footprint += footprint;
+        cell.color = mix(cell.color,patch.color,1.0/++cell.views);
+    });
     std::vector<Gaussian> result;
     for (const auto& entry : cells) {
         const Cell& c = entry.second;

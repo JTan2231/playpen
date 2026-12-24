@@ -6,6 +6,10 @@
 
 namespace demo {
 
+// Placement of the launch marker and quad in the simulator's world.
+constexpr sim::Vec3 roomPad{-roomRadiusX, 0, 0};
+constexpr sim::Vec3 roomStart{roomPad.x, roomPad.y, robots::Quadcopter::halfHeight};
+
 struct Scene {
     static constexpr int hz = tickRate, duration = 24;
     static constexpr double dt = 1.0 / hz;
@@ -20,6 +24,9 @@ struct Scene {
 
     explicit Scene(const Scenario* scenario = nullptr);
     double time() const { return ticks * dt; }
+    int orbits() const { return pilot.orbits; }
+    int endTick() const { return duration*hz + (orbits()-1)*orbitTicks; }
+    bool landingCommand() const { return pilot.landingCommand; }
     bool hasRover() const { return !scenario || !scenario->room; }
     const sim::Body& car() const { assert(hasRover()); return world.bodies.front(); }
     const sim::Body& drone() const { return world.bodies[quadIndex()]; }

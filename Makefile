@@ -5,11 +5,11 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic
 PHYSICS = build/physics/contacts.o
 VEHICLES = $(PHYSICS) build/robots/vehicles.o
 SCENE = $(VEHICLES) build/robots/camera.o build/demo/control.o build/demo/scene.o
-SCAN = build/demo/reconstruction.o build/demo/network.o
-DEMO = $(SCENE) $(SCAN) build/demo/completeness.o build/demo/viewer.o build/demo/render.o build/demo/window.o build/demo/main.o
+SCAN = build/demo/discovery.o build/demo/reconstruction.o build/demo/network.o
+DEMO = $(SCENE) $(SCAN) build/demo/viewer.o build/demo/render.o build/demo/window.o build/demo/main.o
 TESTS = build/tests/contacts build/tests/vehicles build/tests/streams build/tests/camera \
         build/tests/scene build/tests/faults build/tests/sensors build/tests/network build/tests/room build/tests/splat \
-        build/tests/completeness
+        build/tests/completeness build/tests/discovery
 
 .PHONY: all run faults sensors room test bench clean
 all: playpen
@@ -42,9 +42,10 @@ build/tests/streams: build/tests/streams.o
 build/tests/camera: build/tests/camera.o build/robots/camera.o
 build/tests/scene: build/tests/scene.o $(SCENE) build/demo/render.o
 build/tests/network: build/tests/network.o $(SCAN) $(SCENE)
-build/tests/room: build/tests/room.o $(SCENE) build/demo/render.o $(SCAN) build/demo/completeness.o
+build/tests/room: build/tests/room.o $(SCENE) build/demo/render.o $(SCAN) build/tests/ground_truth.o
 build/tests/splat: build/tests/splat.o build/demo/viewer.o $(SCAN) $(SCENE)
-build/tests/completeness: build/tests/completeness.o build/demo/completeness.o
+build/tests/discovery: build/tests/discovery.o build/demo/discovery.o
+build/tests/completeness: build/tests/completeness.o build/tests/ground_truth.o
 build/tests/faults: build/tests/faults.o $(SCENE)
 build/tests/sensors: build/tests/sensors.o $(SCENE)
 $(TESTS):
@@ -56,4 +57,4 @@ bench: playpen
 clean:
 	rm -rf build playpen
 
--include $(DEMO:.o=.d) $(TESTS:=.d)
+-include build/tests/ground_truth.d $(DEMO:.o=.d) $(TESTS:=.d)

@@ -1,5 +1,4 @@
 #include "control.hpp"
-#include "scenarios.hpp"
 #include <algorithm>
 
 namespace demo {
@@ -109,10 +108,10 @@ static Target transit(double t, const Waypoint& a, const Waypoint& z) {
 }
 
 static Target roomCircuit(double t) {
-    constexpr Waypoint start{3.2, {roomPad.x, 0, roomHeight}, 0};
-    constexpr Waypoint end{20.0, start.p, 2*pi};
-    if (t <= start.t) return transit(t, {takeoff, roomStart, 0}, start);
-    if (t >= end.t) return transit(t, end, {shutdown, {roomPad.x, 0, 0.085}, 2*pi});
+    constexpr Waypoint start{double(orbitStart)/tickRate, {0, 0, roomHeight}, 0};
+    constexpr Waypoint end{double(orbitEnd)/tickRate, start.p, 2*pi};
+    if (t <= start.t) return transit(t, {takeoff, localStart, 0}, start);
+    if (t >= end.t) return transit(t, end, {shutdown, {0, 0, 0.085}, 2*pi});
 
     // Integrate a smooth ramp up to cruising angular speed. Mirror it at
     // the end so the ellipse closes over the launch pad at rest.
@@ -124,10 +123,10 @@ static Target roomCircuit(double t) {
     const double alpha = sign*cruise*6*u*(1-u)/ramp;
     const double angle = sign*cruise*(elapsed < ramp ? ramp*u*u*u*(1-0.5*u) : elapsed - ramp/2);
     const double c = std::cos(angle), s = std::sin(angle);
-    const Vec3 radial{roomPad.x*c, -roomRadiusY*s, 0};
-    const Vec3 tangent{-roomPad.x*s, -roomRadiusY*c, 0};
-    // The heading toward the room's center differs from the ellipse angle.
-    return {{radial.x, radial.y, start.p.z}, w*tangent, alpha*tangent - w*w*radial,
+    const Vec3 radial{-roomRadiusX*c, -roomRadiusY*s, 0};
+    const Vec3 tangent{roomRadiusX*s, -roomRadiusY*c, 0};
+    // The orbit center is one X radius ahead of the launch marker.
+    return {{roomRadiusX + radial.x, radial.y, start.p.z}, w*tangent, alpha*tangent - w*w*radial,
             std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
 }
 
@@ -147,19 +146,34 @@ static Target courseFlight(double t) {
     return transit(t, path[i-1], path[i]);
 }
 
-Motors Pilot::fly(const Streams& sensors, const std::optional<ScanHint>& hint) {
-    const auto& reading = sensors.latest(imu);
+Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>& image,
+                  const std::optional<ScanHint>& hint) {
+    const int previousTick = state.tick;
     state.update(reading);
-    align(state, sensors.latest(camera), lens, padMark, room ? roomPad : pad, markRadius, 0);
-    const double t = double(state.tick) / tickRate;
+    align(state, image, lens, padMark, room ? Vec3{} : pad, markRadius, 0);
+    const bool fresh = hint && hint->tick <= state.tick && hint->tick > state.tick - tickRate/2;
+    const int elapsed = (orbits-1)*orbitTicks;
+    int phase = state.tick - elapsed;
+    // Decide once over the pad. Keep sensor time monotonic and restart
+    // only the trajectory clock. A late command cannot interrupt descent.
+    if (room && phase == orbitEnd && previousTick < state.tick &&
+        fresh && hint->tick >= elapsed + decisionTick) {
+        if (hint->action == ScanAction::repeat && orbits < maxOrbits) {
+            ++orbits;
+            phase = orbitStart;
+        } else if (hint->action == ScanAction::land) {
+            landingCommand = true;
+        }
+    }
+    const double t = double(phase) / tickRate;
     if (t < takeoff || t >= shutdown) return {};
     Target aim = room ? roomCircuit(t) : courseFlight(t);
     // Only adjust the cruise setpoint. Leave the launch column, horizontal
     // path and final approach to the local pilot even on a delayed link.
     if (room) {
         double yaw = 0;
-        if (hint && t >= 3.2 && t < 18.0 &&
-            hint->tick <= state.tick && state.tick - hint->tick < tickRate/2) {
+        if (phase >= orbitStart && phase < ticksAt(18000) &&
+            fresh && hint->action == ScanAction::survey) {
             aim.position.z += std::clamp(hint->climb,0.0,1.0);
             yaw = std::clamp(hint->yaw,-pi/3,pi/3);
         }

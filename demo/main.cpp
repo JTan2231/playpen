@@ -1,4 +1,3 @@
-#include "completeness.hpp"
 #include "network.hpp"
 #include "render.hpp"
 #include "viewer.hpp"
@@ -73,7 +72,8 @@ struct Playback {
     Playback(const Scenario* preset, bool reel, bool cameraOnly = false) : scene(preset) {
         if (!cameraOnly && preset && preset->hasFault()) healthy.emplace();
         if (preset && preset->room && (!cameraOnly || preset->room->guided)) {
-            network.emplace(*preset->room);
+            const auto& room = *preset->room;
+            network.emplace(room.wifi,room.cameraAngle,room.guided,room.minGain);
             network->step(scene.ticks,scene.quad.sensors);
         }
         constexpr int clip = 8 * Scene::hz;
@@ -83,9 +83,12 @@ struct Playback {
     }
 
     void advance(int ticks) {
-        for (int i = 0; i < ticks; ++i) {
+        for (int i = 0; i < ticks && scene.ticks < stop; ++i) {
             scene.step(network ? network->feedback() : std::nullopt);
-            if (network) network->step(scene.ticks,scene.quad.sensors);
+            if (network) {
+                network->step(scene.ticks,scene.quad.sensors);
+                stop = scene.endTick();
+            }
             if (healthy) healthy->step();
         }
         if (network && scene.ticks == stop) network->finish();
@@ -95,14 +98,21 @@ struct Playback {
         return renderer.frame(scene, healthy ? &*healthy : nullptr, network ? &network->stats() : nullptr);
     }
 
+    bool seek(double time) {
+        const int target = std::lround(time*Scene::hz);
+        advance(target);
+        if (scene.ticks == target) return true;
+        std::fprintf(stderr,"Flight ended at %.2f s, before the requested time.\n",scene.time());
+        return false;
+    }
+
     SplatViewer viewer() const {
         const auto& wifi = scene.scenario->room->wifi;
         const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
                             : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
                             : "NO SURFACES RECONSTRUCTED";
-        auto model = network->host().splats();
-        const auto score = measureCompleteness(scene.world.obstacles,model);
-        return SplatViewer(std::move(model),message,score.total().fraction());
+        const auto& host = network->host();
+        return SplatViewer(host.splats(),message,host.discovery().total());
     }
 };
 
@@ -125,24 +135,38 @@ int roomReport(const Scenario* preset, bool capture = false) {
     const auto& wifi = room.wifi;
     const auto& stats = run.network->stats();
     const auto model = host.splats();
-    const auto score = measureCompleteness(s.world.obstacles,model);
-    const auto total = score.total();
+    const auto& discovery = host.discovery();
     std::printf("Room circuit: seed %u, %zu boxes, camera %g deg down\n"
                 "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
                 "Wi-Fi: quad network %u, host network %u, %s, %d Mbps, camera %s, IMU %s\n"
                 "Host received: %d RGB frames, %d IMU samples, %d RGB frames dropped on upload\n"
                 "Guidance: %s, %d hints received by quad\n"
-                "Room scan: %d RGB frames, %zu Gaussians\n"
-                "Completeness at 5 cm: %.2f%% (%.2f / %.2f m^2), precision %.2f%%\n"
-                "Surface coverage: floor %.2f%%, walls %.2f%%, ceiling %.2f%%, cartons %.2f%%\n",
+                "Host discovery: %d new surface samples in last keyframe, %zu total, best view score %d\n"
+                "Room scan: %d RGB frames, %zu Gaussians\n",
                 room.seed, s.world.obstacles.size()-Room::firstBox, room.cameraAngle, travel, peak,
                 sim::length(s.drone().position - roomStart),wifi.quadNetwork,wifi.hostNetwork,
                 wifi.connected() ? "connected" : "offline",wifi.mbps,
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
                 stats.camera,stats.imu,stats.dropped,room.guided ? "on" : "off",stats.feedback,
-                host.frames(),model.size(),100*total.fraction(),total.covered,total.area,100*score.precision,
-                100*score.floor.fraction(),100*score.walls.fraction(),100*score.ceiling.fraction(),
-                100*score.cartons.fraction());
+                discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
+    if (room.guided) {
+        const auto& search = host.progress();
+        const auto& passes = search.history();
+        for (std::size_t i = 0; i < passes.size(); ++i) {
+            const auto& pass = passes[i];
+            std::printf("Orbit %zu: %d new samples in %d usable keyframes",i+1,pass.samples,pass.keyframes);
+            if (i+1 == passes.size() && search.reason() == OrbitSearch::Stop::insufficient)
+                std::puts(", insufficient evidence");
+            else
+                std::printf(", %.2f%% of first orbit's rate\n",100*pass.rate()/passes.front().rate());
+        }
+        const char* reason = !s.landingCommand() ? "no fresh host command"
+                           : search.reason() == OrbitSearch::Stop::diminishing ? "diminishing returns"
+                           : search.reason() == OrbitSearch::Stop::limit ? "orbit limit"
+                           : "insufficient evidence";
+        std::printf("Search ended: %s after %d orbit%s, %.1f s flight, cutoff %g%%\n",
+                    reason,s.orbits(),s.orbits() == 1 ? "" : "s",s.time(),100*room.minGain);
+    }
     return 0;
 }
 
@@ -173,7 +197,7 @@ int report(const Cases& cases) {
 
 int snapshot(double time, const Scenario* preset) {
     Playback run(preset,false);
-    run.advance(std::lround(time*Scene::hz));
+    if (!run.seek(time)) return 1;
     Renderer renderer(run.scene);
     return writeImage(run.frame(renderer));
 }
@@ -185,7 +209,7 @@ int cameraSnapshot(double time, const Scenario* preset, bool rover) {
         std::fprintf(stderr,"The room scenario only has a quadcopter. Use --camera quad.\n");
         return 1;
     }
-    run.advance(std::lround(time*Scene::hz));
+    if (!run.seek(time)) return 1;
     const auto& sensors = rover ? scene.rover.sensors : scene.quad.sensors;
     const auto& frame = sensors.latest(camera).value;
     std::printf("P6\n%d %d\n255\n",frame.width,frame.height);
@@ -328,6 +352,15 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 std::fprintf(stderr,"Expected --publish camera,imu|camera|imu|none.\n");
                 return false;
             }
+        } else if (name == "--min-gain") {
+            char* end;
+            const double percent = std::strtod(value,&end);
+            if (end == value || *end || !(percent >= 0 && percent <= 100)) {
+                std::fprintf(stderr,"Expected --min-gain from 0 to 100 percent.\n");
+                return false;
+            }
+            room.minGain = percent/100;
+            room.guided = true;
         } else if (name == "--camera-angle") {
             char* end;
             const double angle = std::strtod(value,&end);
@@ -393,7 +426,9 @@ int main(int argc, char** argv) {
         char* end;
         double n = std::strtod(number,&end);
         if (end != number && !*end) {
-            if (n >= 0 && n <= Scene::duration) {
+            const bool guided = preset && preset->room && preset->room->guided;
+            const double limit = Scene::duration + (guided ? (maxOrbits-1)*orbitTicks*Scene::dt : 0);
+            if (n >= 0 && n <= limit) {
                 if (option("--frame")) return snapshot(n,preset);
                 if (argc == 4) {
                     if (!std::strcmp(argv[2],"rover")) return cameraSnapshot(n,preset,true);
@@ -404,7 +439,7 @@ int main(int argc, char** argv) {
                 return headless(int(n));
         }
     }
-    std::puts("Usage: ./playpen [--once | --terminal | --headless [runs] | --frame seconds]\n"
+    std::printf("Usage: ./playpen [--once | --terminal | --headless [runs] | --frame seconds]\n"
               "       ./playpen --faults [--once | --terminal | --headless]\n"
               "       ./playpen --sensors [--once | --terminal | --headless]\n"
               "       ./playpen --scenario NAME [--once | --terminal | --headless | --frame seconds]\n"
@@ -414,11 +449,13 @@ int main(int argc, char** argv) {
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
               "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
-              "  --guided                             Let the host suggest altitude and heading during the orbit.\n"
-              "Room --headless reports surface completeness and precision at 5 cm.\n"
+              "  --guided                             Follow host guidance until discovery slows (up to %d orbits).\n"
+              "  --min-gain PCT                       Stop at 0 to 100%% of the initial discovery rate (default %g%%, enables guidance).\n"
+              "Room --headless reports newly discovered surface samples and the host's best view score.\n"
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
-              "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");
+              "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
+              maxOrbits,100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 }

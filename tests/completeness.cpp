@@ -1,4 +1,4 @@
-#include "../demo/completeness.hpp"
+#include "ground_truth.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>

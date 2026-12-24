@@ -1,4 +1,4 @@
-#include "../demo/completeness.hpp"
+#include "ground_truth.hpp"
 #include "../demo/render.hpp"
 #include "../demo/paint.hpp"
 #include "../demo/network.hpp"
@@ -92,7 +92,12 @@ static void textures(Scenario preset) {
     check(0.5);
 }
 
-static Completeness circuit(Scenario preset, double degrees) {
+struct Result {
+    std::size_t discoveries;
+    Completeness quality;
+};
+
+static Result circuit(Scenario preset, double degrees) {
     preset.room->cameraAngle = degrees;
     const bool guided = preset.room->guided;
     Scene scene(&preset);
@@ -100,10 +105,10 @@ static Completeness circuit(Scenario preset, double degrees) {
     assert(length(scene.drone().position - roomStart) < 1e-9);
     const robots::CameraMount mount{quadLens.offset, Quat::axisAngle({0,1,0}, degrees*sim::pi/180)};
     const robots::Camera lens{mount, roomPaint, nullptr, roomColors, RoomTexture{preset.room->seed}};
-    RoomNetwork network(*preset.room);
+    RoomNetwork network(preset.room->wifi,degrees,guided,preset.room->minGain);
     network.step(scene.ticks,scene.quad.sensors);
     double sweep = 0, peak = 0, minInward = 1;
-    while (scene.ticks < Scene::duration*Scene::hz) {
+    while (scene.ticks < scene.endTick()) {
         const auto last = scene.drone().position;
         scene.step(network.feedback());
         network.step(scene.ticks,scene.quad.sensors);
@@ -112,7 +117,7 @@ static Completeness circuit(Scenario preset, double degrees) {
         // Count the actual turns about the center, independent of flight speed.
         sweep += std::atan2(cross(last,p).z, last.x*p.x + last.y*p.y);
         assert(std::abs(std::hypot(p.x/3.4,p.y/1.85) - 1) < 0.2);
-        if (scene.time() >= 4 && scene.time() <= 19) {
+        if (scene.time() >= 4 && scene.ticks <= scene.endTick()-5*Scene::hz) {
             assert(p.z > 1.8 && p.z < (guided ? 3.2 : 2.2));
             const auto front = scene.drone().orientation.rotate({1,0,0});
             minInward = std::min(minInward,dot(front,sim::normalized({-p.x,-p.y,0})));
@@ -126,8 +131,16 @@ static Completeness circuit(Scenario preset, double degrees) {
     if (guided) {
         assert(peak > 2.5 && peak < 3.2); // Climb without reaching the ceiling.
         assert(minInward < 0.96);         // The pilot also followed a turn request.
-    } else assert(minInward > 0.96);
-    assert(std::abs(std::abs(sweep) - 2*sim::pi) < 0.05);
+        const auto& search = network.host().progress();
+        assert(scene.orbits() >= 2 && scene.orbits() <= maxOrbits && scene.landingCommand());
+        assert(int(search.history().size()) == scene.orbits());
+        assert(search.reason() == OrbitSearch::Stop::diminishing);
+        assert(search.relativeGain() <= preset.room->minGain);
+    } else {
+        assert(minInward > 0.96 && scene.orbits() == 1);
+        assert(network.host().progress().history().empty());
+    }
+    assert(std::abs(std::abs(sweep) - scene.orbits()*2*sim::pi) < 0.05);
     assert(length(scene.drone().position - roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
 
@@ -138,7 +151,10 @@ static Completeness circuit(Scenario preset, double degrees) {
     const auto& scan = network.host();
     assert(scan.frames() == 1 + scene.ticks/framePeriod);
     assert(network.stats().feedback == (guided ? scan.frames() : 0));
-    const auto model = scan.splats();
+    assert(scan.discovery().total() > 0);
+    // Only the test translates the host's local map into the simulator frame.
+    auto model = scan.splats();
+    for (auto& g : model) g.center += roomPad;
     int floor = 0, lids = 0;
     for (const auto& g : model) {
         assert(std::isfinite(length(g.center)) && length(g.normal) == 1);
@@ -152,7 +168,7 @@ static Completeness circuit(Scenario preset, double degrees) {
         }
     }
     assert(floor > 1000 && lids > 1000);
-    return measureCompleteness(scene.world.obstacles,model);
+    return {scan.discovery().total(),measureCompleteness(scene.world.obstacles,model)};
 }
 
 int main() {
@@ -167,7 +183,8 @@ int main() {
     const auto baseline = circuit(preset,45.5);
     preset.room->guided = true;
     const auto guided = circuit(preset,45.5);
-    assert(guided.total().fraction() > baseline.total().fraction() + 0.05);
-    assert(guided.precision > 0.85);
+    assert(guided.discoveries > baseline.discoveries);
+    assert(guided.quality.total().fraction() > baseline.quality.total().fraction() + 0.05);
+    assert(guided.quality.precision > 0.85);
     std::puts("Room circuit tests passed");
 }

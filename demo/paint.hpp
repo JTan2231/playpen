@@ -1,8 +1,7 @@
 #pragma once
 
 #include "color.hpp"
-#include "control.hpp"
-#include "scenarios.hpp"
+#include "scene.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>

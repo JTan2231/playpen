@@ -24,13 +24,18 @@ struct WifiSettings {
 
 struct NetworkStats {
     int camera = 0, imu = 0, dropped = 0, feedback = 0;
+    int discovery = 0; // Host telemetry only, never part of the reply.
+    double lastGain = -1; // Relative to the first orbit, when available.
 };
+
+inline constexpr double defaultMinGain = 0.05;
 
 struct Room {
     std::uint32_t seed = 1;
     double cameraAngle = 45; // Degrees down from body forward.
     WifiSettings wifi{};
     bool guided = false;
+    double minGain = defaultMinGain;
     static constexpr std::size_t firstBox = 6; // Floor, four walls, ceiling, then clutter.
 };
 

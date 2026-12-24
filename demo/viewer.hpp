@@ -11,7 +11,7 @@ class SplatViewer {
 public:
     explicit SplatViewer(std::vector<Gaussian> splats,
                          const char* emptyMessage = "NO SURFACES RECONSTRUCTED",
-                         std::optional<double> completeness = {});
+                         std::optional<std::size_t> discoveries = {});
     bool update(const ViewInput& input);
     const Color* frame();
 

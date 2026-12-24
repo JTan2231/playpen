@@ -3,6 +3,7 @@
 #include "../network/wifi.hpp"
 #include "reconstruction.hpp"
 #include "scenarios.hpp"
+#include "search.hpp"
 #include <optional>
 
 namespace demo {
@@ -16,28 +17,29 @@ struct QuadPacket {
 
 class ScanNode {
 public:
-    explicit ScanNode(double degrees, bool guided = false) : scan(degrees), guided(guided) {}
-    std::optional<ScanHint> receive(const QuadPacket& packet) {
-        const int before = scan.frames();
-        if (packet.motion) scan.read(*packet.motion, packet.image ? &*packet.image : nullptr);
-        if (guided && scan.frames() > before) return scan.hint();
-        return std::nullopt;
-    }
+    explicit ScanNode(double degrees, bool guided = false, double minGain = defaultMinGain)
+        : scan(degrees), guided(guided), search(minGain) {}
+    std::optional<ScanHint> receive(const QuadPacket& packet);
     int frames() const { return scan.frames(); }
+    int score() const { return bestScore; }
+    const Discovery& discovery() const { return scan.discovery(); }
+    const OrbitSearch& progress() const { return search; }
     std::vector<Gaussian> splats() const { return scan.splats(); }
 
 private:
     RoomScan scan;
     bool guided;
+    OrbitSearch search;
+    int bestScore = 0;
 };
 
 // Each direction has independent bandwidth. The host node only runs on
 // deliveries, including any still in flight after landing.
 class RoomNetwork {
 public:
-    explicit RoomNetwork(const Room& room)
-        : wifi(room.wifi), uplink(tickRate, wifi.mbps), downlink(tickRate, wifi.mbps),
-          receiver(room.cameraAngle, room.guided) {}
+    RoomNetwork(WifiSettings wifi, double cameraAngle, bool guided, double minGain = defaultMinGain)
+        : wifi(wifi), uplink(tickRate, wifi.mbps), downlink(tickRate, wifi.mbps),
+          receiver(cameraAngle, guided, minGain) {}
     void step(int tick, const robots::Streams& sensors);
     void finish();
     const ScanNode& host() const { return receiver; }

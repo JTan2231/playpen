@@ -46,7 +46,7 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
     auto rect = [&](int x, int y, int w, int h, Color c) {
         for (int j = y; j < y+h; ++j) std::fill_n(image+j*width+x,w,c);
     };
-    char number[24];
+    char number[48];
     rect(28,28,6,14,amber);
     rect(38,20,6,22,light);
     rect(48,24,6,18,aqua);
@@ -67,7 +67,10 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
     }
     text(image,864,25,number,light);
     rect(864,47,130,3,rule);
-    rect(864,47,int(130*std::clamp(scene.time()/Scene::duration,0.0,1.0)),3,aqua);
+    double progress = scene.time()/Scene::duration;
+    if (!scene.hasRover() && preset->room->guided)
+        progress = double(scene.ticks - orbitStart - (scene.orbits()-1)*orbitTicks)/orbitTicks;
+    rect(864,47,int(130*std::clamp(progress,0.0,1.0)),3,aqua);
 
     rect(0,560,width,80,0x0e1722);
     rect(0,560,width,1,rule);
@@ -75,7 +78,10 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
         const auto& room = *preset->room;
         std::snprintf(number,sizeof number,"SEED %u",room.seed);
         text(image,420,25,number,muted);
-        std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
+        if (room.guided)
+            std::snprintf(number,sizeof number,"ORBIT %d/%d",scene.orbits(),maxOrbits);
+        else
+            std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
         text(image,624,25,number,muted);
 
         const auto& view = scene.quad.sensors.latest(camera).value;
@@ -91,6 +97,14 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
 
         if (network) {
             const auto& wifi = room.wifi;
+            if (room.guided) {
+                if (network->lastGain >= 0)
+                    std::snprintf(number,sizeof number,"LAST RATE %.2f%%   CUTOFF %.2f%%",
+                                  100*network->lastGain,100*room.minGain);
+                else
+                    std::snprintf(number,sizeof number,"DISCOVERY RATE CUTOFF %.2f%%",100*room.minGain);
+                text(image,x,432,number,muted,1);
+            }
             rect(x,447,w,1,rule);
             text(image,x,467,"HOST WIFI",aqua);
             if (wifi.connected()) {
@@ -106,9 +120,11 @@ inline void telemetry(Color* image, const Scene& scene, const NetworkStats* netw
             count(0,"RGB FRAMES",network->camera,wifi.publishCamera,light);
             count(94,"IMU SAMPLES",network->imu,wifi.publishImu,light);
             count(200,"RGB DROPS",network->dropped,wifi.publishCamera,network->dropped ? amber : light);
+            std::snprintf(number,sizeof number,"DISCOVERY %d",network->discovery);
+            text(image,x,544,number,aqua,1);
             if (room.guided) {
-                std::snprintf(number,sizeof number,"GUIDED   %d HOST HINTS",network->feedback);
-                text(image,x,544,number,aqua,1);
+                std::snprintf(number,sizeof number,"%d HOST HINTS",network->feedback);
+                text(image,x+146,544,number,aqua,1);
             }
         }
 

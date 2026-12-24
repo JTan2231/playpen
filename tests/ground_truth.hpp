@@ -1,6 +1,6 @@
 #pragma once
 
-#include "splat.hpp"
+#include "../demo/splat.hpp"
 #include "../physics/body.hpp"
 #include <vector>
 
@@ -17,7 +17,7 @@ struct Completeness {
     double precision = 0;
 };
 
-// Offline evaluation against the simulator's room, after reconstruction.
+// Test-only evaluation against the simulator geometry after the flight.
 Completeness measureCompleteness(const std::vector<sim::Box>& obstacles,
                                  const std::vector<Gaussian>& splats);
 

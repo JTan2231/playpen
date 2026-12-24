@@ -125,7 +125,7 @@ void Scene::step(const std::optional<ScanHint>& hint) {
         if (scenario) scenario->apply(drive.torque, ticks, scenario->roverStart, Rover::maxTorque);
         rover.drive(world.bodies.front(), world.obstacles, drive.torque, drive.steering, dt);
     }
-    auto rotors = pilot.fly(quad.sensors, hint);
+    auto rotors = pilot.fly(quad.sensors.latest(imu), quad.sensors.latest(camera), hint);
     if (scenario) scenario->apply(rotors, ticks, scenario->quadStart, Quadcopter::maxSpeed);
     quad.fly(world.bodies[quadIndex()], rotors, dt);
     world.step(dt);

@@ -1,5 +1,5 @@
-#include "completeness.hpp"
-#include "scenarios.hpp"
+#include "ground_truth.hpp"
+#include "../demo/scenarios.hpp"
 #include <algorithm>
 #include <cmath>
 
