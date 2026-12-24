@@ -1,0 +1,19 @@
+#pragma once
+
+#include "scene.hpp"
+#include "raster.hpp"
+
+namespace demo {
+
+class Renderer {
+public:
+    explicit Renderer(const Scene& scene);
+    const Color* frame(const Scene& scene);
+
+private:
+    Raster raster;
+    std::vector<Sample> saved;
+    std::vector<Color> background, pixels;
+};
+
+} // namespace demo

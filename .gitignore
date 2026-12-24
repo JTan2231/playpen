@@ -1,0 +1,36 @@
+# Makefile outputs
+/build/
+/playpen
+/playpen.exe
+
+# Standalone C++ builds and dependency files
+/a.out
+*.o
+*.obj
+*.d
+*.gch
+*.pch
+
+# Demo snapshots from --frame
+/*.ppm
+
+# Profiling, coverage and crash reports
+/perf.data*
+/gmon.out
+*.profraw
+*.profdata
+*.gcda
+*.gcno
+*.gcov
+/core
+/core.[0-9]*
+
+# Local tooling and editor files
+/compile_commands.json
+/.cache/clangd/
+/.idea/
+/.vscode/
+*.swp
+*.swo
+*~
+.DS_Store

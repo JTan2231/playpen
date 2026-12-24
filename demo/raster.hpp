@@ -1,0 +1,124 @@
+#pragma once
+
+#include "../physics/math.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+namespace demo {
+
+using sim::Vec3;
+using sim::Quat;
+using Color = std::uint32_t;
+
+constexpr int width = 1024, height = 640;
+constexpr int pitch = 2*width, originY = 606;
+constexpr double scale = 74;
+constexpr double ca = 0.9659258263, sa = 0.2588190451;
+constexpr double ce = 0.7547095802, se = 0.6560590290;
+constexpr Vec3 eye{sa*ce, -ca*ce, se};
+
+inline Color mix(Color a, Color b, double t) {
+    const unsigned f = unsigned(256 * std::clamp(t, 0.0, 1.0));
+    constexpr unsigned rb = 0xff00ff;
+    return ((((a & rb)*(256-f) + (b & rb)*f) >> 8) & rb)
+         | ((((a & 0xff00)*(256-f) + (b & 0xff00)*f) >> 8) & 0xff00);
+}
+
+inline Color shade(Color c, Vec3 normal) {
+    const double light = 0.70 + 0.27*normal.z - 0.22*normal.x - 0.13*normal.y;
+    return light <= 1 ? mix(0,c,light) : mix(c,0xffffff,light-1);
+}
+
+// Fixed orthographic camera, two samples per axis.
+inline Vec3 project(Vec3 p) {
+    return {width + 2*scale*(ca*p.x + sa*p.y),
+            originY + 2*scale*(se*(sa*p.x - ca*p.y) - ce*p.z), dot(p,eye)};
+}
+
+struct Sample { Color rgb; float depth; };
+
+struct Raster {
+    std::vector<Sample> samples = std::vector<Sample>(pitch * height*2);
+
+    // Scanline interpolation of screen-space triangles, including depth.
+    void triangle(Vec3 a, Vec3 b, Vec3 c, Color color, double opacity = 1) {
+        if (a.y > b.y) std::swap(a,b);
+        if (a.y > c.y) std::swap(a,c);
+        if (b.y > c.y) std::swap(b,c);
+        const int start = std::max(0, int(std::ceil(a.y)));
+        const int end = std::min(2*height, int(std::ceil(c.y)));
+        if (start >= end) return;
+        const Vec3 slope = (c-a)/(c.y-a.y);
+        for (int y = start; y < end; ++y) {
+            const Vec3 u = y < b.y ? a : b, v = y < b.y ? b : c;
+            Vec3 l = a + slope*(y-a.y), r = u + (v-u)*((y-u.y)/(v.y-u.y));
+            if (l.x > r.x) std::swap(l,r);
+            const int x0 = std::max(0, int(std::ceil(l.x)));
+            const int x1 = std::min(pitch, int(std::ceil(r.x)));
+            if (x0 >= x1) continue;
+            const double dz = (r.z-l.z)/(r.x-l.x);
+            double z = l.z + (x0-l.x)*dz;
+            for (int x = x0; x < x1; ++x, z += dz) {
+                Sample& s = samples[y*pitch + x];
+                if (z > s.depth)
+                    s = {opacity < 1 ? mix(s.rgb, color, opacity) : color, float(z)};
+            }
+        }
+    }
+
+    void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color) {
+        triangle(a,b,c,color);
+        triangle(a,c,d,color);
+    }
+
+    void box(Vec3 center, Vec3 half, Color color, Quat q = {}) {
+        const Vec3 axis[] = {q.rotate({1,0,0}), q.rotate({0,1,0}), q.rotate({0,0,1})};
+        for (int i = 0; i < 3; ++i) {
+            const int j = (i+1)%3, k = (i+2)%3;
+            const Vec3 n = dot(axis[i],eye) < 0 ? -axis[i] : axis[i];
+            const Vec3 p = center + half[i]*n;
+            const Vec3 u = half[j]*axis[j], v = half[k]*axis[k];
+            quad(project(p-u-v), project(p+u-v), project(p+u+v), project(p-u+v), shade(color,n));
+        }
+    }
+
+    // Local Z is the cylinder axis. A zero thickness gives a flat disc.
+    void cylinder(Vec3 center, double radius, double half, Color color, Quat q = {},
+                  double opacity = 1, int sides = 20) {
+        Vec3 n = q.rotate({0,0,1});
+        if (dot(n, eye) < 0) n = -n;
+        const Vec3 cap = project(center + n*half);
+        const Vec3 delta = project(center - n*half) - cap;
+        const double step = 2*sim::pi/sides;
+        const double co = std::cos(step), si = std::sin(step);
+        const Color top = shade(color,n);
+        Vec3 u{1,0,0};
+        Vec3 a = project(center + q.rotate(u)*radius + n*half);
+        for (int i = 0; i < sides; ++i) {
+            const Vec3 v{u.x*co - u.y*si, u.y*co + u.x*si, 0};
+            const Vec3 b = project(center + q.rotate(v)*radius + n*half);
+            const Vec3 side = q.rotate(0.5*(u+v));
+            if (half && dot(side,eye) > 0)
+                quad(a,b,b+delta,a+delta,shade(color,side));
+            triangle(cap,a,b,top,opacity);
+            a = b;
+            u = v;
+        }
+    }
+
+    void resolve(Color* out, int left, int top, int right, int bottom) const {
+        for (int y = top; y < bottom; ++y) {
+            const Sample* src = samples.data() + 2*y*pitch;
+            for (int x = left; x < right; ++x) {
+                const Sample* p = src + 2*x;
+                const Color a = p[0].rgb, b = p[1].rgb, c = p[pitch].rgb, d = p[pitch+1].rgb;
+                constexpr Color rb = 0xff00ff, g = 0x00ff00;
+                out[y*width+x] = ((((a&rb) + (b&rb) + (c&rb) + (d&rb)) >> 2) & rb) |
+                                 ((((a&g) + (b&g) + (c&g) + (d&g)) >> 2) & g);
+            }
+        }
+    }
+};
+
+} // namespace demo
