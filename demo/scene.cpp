@@ -84,9 +84,9 @@ Scene::Scene(const Scenario* preset) : scenario(preset) {
         const auto& room = *preset->room;
         world.obstacles = makeRoom(room);
         world.bodies.push_back(Quadcopter::chassis(roomStart));
-        const CameraMount lens{quadLens.offset, Quat::axisAngle({0,1,0}, room.cameraAngle*pi/180)};
+        const CameraMount lens = roomLens(room.cameraAngle);
         pilot = Pilot(true, lens);
-        addSensors(quad.sensors, {lens, roomPaint, nullptr, roomColors}, preset, 5678);
+        addSensors(quad.sensors, {lens, roomPaint, nullptr, roomColors, RoomTexture{room.seed}}, preset, 5678);
         sampleSensors();
         return;
     }

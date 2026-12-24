@@ -1,5 +1,6 @@
 #include "../demo/render.hpp"
 #include "../demo/paint.hpp"
+#include "../demo/reconstruction.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -50,17 +51,60 @@ static void layout(Scenario preset) {
     assert(std::equal(initial.begin(),initial.end(),display.frame(replay)));
 }
 
+static void textures(Scenario preset) {
+    Scene scene(&preset);
+    auto& world = scene.world;
+    auto& eye = world.bodies.front();
+    const auto seed = preset.room->seed;
+    const robots::Camera lens{{}, roomPaint, nullptr, roomColors, RoomTexture{seed}};
+    const robots::Camera other{{}, roomPaint, nullptr, roomColors, RoomTexture{seed+1}};
+    auto check = [&](double depth) {
+        const auto image = lens({world,0,0,Scene::dt});
+        assert(image.pixels == lens({world,0,framePeriod,Scene::dt}).pixels);
+        assert(image.pixels != other({world,0,0,Scene::dt}).pixels);
+
+        // Moving the lens left by four pixels must shift the same print right.
+        eye.position.y += 4*depth/(image.width/2);
+        const auto shifted = lens({world,0,0,Scene::dt});
+
+        // A printed pattern has edges but most neighboring pixels agree.
+        int edges = 0;
+        for (int y = 0; y < image.height; ++y)
+            for (int x = 0; x < image.width; ++x) {
+                const auto c = image.pixel(x,y);
+                if (x+4 < image.width) assert(c == shifted.pixel(x+4,y));
+                if (x && c != image.pixel(x-1,y)) ++edges;
+                if (y && c != image.pixel(x,y-1)) ++edges;
+            }
+        assert(edges > 0 && edges < image.width*image.height/3);
+    };
+
+    // Fill the view with one face so the layout cannot account for variation.
+    world.obstacles.resize(Room::firstBox);
+    eye.position = {3.2,0,1.75};
+    check(2.0);
+    world.obstacles.push_back({{0,0,0.375},{0.5,0.5,0.375}});
+    eye.position = {-1,0,0.375};
+    check(0.5);
+    eye.position = {0,0,1.25};
+    eye.orientation = Quat::axisAngle({0,1,0},sim::pi/2);
+    check(0.5);
+}
+
 static void circuit(Scenario preset, double degrees) {
     preset.room->cameraAngle = degrees;
     Scene scene(&preset);
     assert(!scene.hasRover() && scene.world.bodies.size() == 1);
     assert(length(scene.drone().position - roomStart) < 1e-9);
     const robots::CameraMount mount{quadLens.offset, Quat::axisAngle({0,1,0}, degrees*sim::pi/180)};
-    const robots::Camera lens{mount, roomPaint, nullptr, roomColors};
+    const robots::Camera lens{mount, roomPaint, nullptr, roomColors, RoomTexture{preset.room->seed}};
+    RoomScan scan(degrees);
+    scan.read(scene.quad.sensors);
     double sweep = 0;
     while (scene.ticks < Scene::duration*Scene::hz) {
         const auto last = scene.drone().position;
         scene.step();
+        scan.read(scene.quad.sensors);
         const auto p = scene.drone().position;
         // Count the actual turns about the center, independent of flight speed.
         sweep += std::atan2(cross(last,p).z, last.x*p.x + last.y*p.y);
@@ -79,6 +123,23 @@ static void circuit(Scenario preset, double degrees) {
     assert(std::abs(std::abs(sweep) - 2*sim::pi) < 0.05);
     assert(length(scene.drone().position - roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
+
+    // Check the scan against the scene only after reconstruction. The
+    // observer receives just the two streams, including the launch frame.
+    assert(scan.frames() == 1 + scene.ticks/framePeriod);
+    int floor = 0, lids = 0;
+    for (const auto& g : scan.splats()) {
+        assert(std::isfinite(length(g.center)) && length(g.normal) == 1);
+        if (g.normal.z != 1) continue;
+        if (std::abs(g.center.z) < 0.05) ++floor;
+        for (std::size_t i = Room::firstBox; i < scene.world.obstacles.size(); ++i) {
+            const auto& box = scene.world.obstacles[i];
+            const auto d = g.center-box.center;
+            if (std::abs(d.x) < box.half.x && std::abs(d.y) < box.half.y &&
+                std::abs(d.z-box.half.z) < 0.05) ++lids;
+        }
+    }
+    assert(floor > 1000 && lids > 1000);
 }
 
 int main() {
@@ -87,6 +148,7 @@ int main() {
     Scenario preset = *room;
     preset.room->seed = 17;
     layout(preset);
+    textures(preset);
     for (double degrees : {0.0, 45.5, 90.0}) circuit(preset, degrees);
     std::puts("Room circuit tests passed");
 }

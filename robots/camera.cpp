@@ -32,14 +32,14 @@ struct Span {
 struct View {
     RgbFrame& image;
     Vec3 origin, first, right, down;
-    std::array<double, width*height> inverseDepth{};
+    std::vector<double> inverseDepth = std::vector<double>(width*height);
 
     void box(Vec3 center, Vec3 half, Quat q, std::array<Color,3> colors,
-             Color (*paint)(double,double) = nullptr) {
+             const Camera* camera = nullptr, std::size_t obstacle = 0) {
         const Vec3 p = q.inverseRotate(origin - center);
         if (std::abs(p.x) < half.x && std::abs(p.y) < half.y && std::abs(p.z) < half.z) {
             // A protruding lens can be inside an opaque obstacle after an impact.
-            inverseDepth.fill(std::numeric_limits<double>::infinity());
+            std::fill(inverseDepth.begin(), inverseDepth.end(), std::numeric_limits<double>::infinity());
             for (int i = 0; i < width*height; ++i) put(image,i,colors[0]);
             return;
         }
@@ -65,9 +65,16 @@ struct View {
                     if (z <= inverseDepth[index]) continue;
                     inverseDepth[index] = z;
                     Color rgb = colors[i];
-                    if (paint && i == 2 && p.z > 0) {
+                    if (camera && obstacle == 0 && camera->floorPaint && i == 2 && p.z > 0) {
                         const Vec3 point = origin + (first + x*right + y*down)/z;
-                        rgb = paint(point.x, point.y);
+                        rgb = camera->floorPaint(point.x, point.y);
+                    } else if (camera && camera->obstacleTexture) {
+                        // u and v already contain the face coordinates times inverse depth.
+                        Vec3 point;
+                        point[i] = std::copysign(half[i], p[i]);
+                        point[j] = (u.x + x*u.y + y*u.z)/z;
+                        point[k] = (v.x + x*v.y + y*v.z)/z;
+                        rgb = camera->obstacleTexture(obstacle,i,point,half,rgb);
                     }
                     put(image,index,rgb);
                 }
@@ -90,7 +97,7 @@ RgbFrame Camera::operator()(const SensorInput& input) const {
         const Box& obstacle = world.obstacles[i];
         constexpr std::array<Color,3> gray{0x8b9cae,0x738698,0xc1cfdc};
         view.box(obstacle.center, obstacle.half, {}, obstacleColors ? obstacleColors(i) : gray,
-                 i == 0 ? floorPaint : nullptr);
+                 this, i);
     }
     for (std::size_t i = 0; i < world.bodies.size(); ++i) {
         if (i == input.body) continue;

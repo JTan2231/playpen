@@ -1,0 +1,24 @@
+#pragma once
+
+#include "splat.hpp"
+#include "window.hpp"
+#include <vector>
+
+namespace demo {
+
+class SplatViewer {
+public:
+    explicit SplatViewer(std::vector<Gaussian> splats);
+    bool update(const ViewInput& input);
+    const Color* frame();
+
+private:
+    struct View {
+        sim::Vec3 target;
+        double azimuth = sim::pi/12, elevation = 0.7, scale = 1;
+    } home, view;
+    std::vector<Gaussian> model;
+    std::vector<Color> background, pixels;
+};
+
+} // namespace demo

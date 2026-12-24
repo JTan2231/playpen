@@ -4,13 +4,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <vector>
 
 namespace robots {
 
 struct RgbFrame {
-    static constexpr int width = 64, height = 48;
+    static constexpr int width = 640, height = 480;
     // Interleaved RGB8, row-major from the top left.
-    std::array<std::uint8_t, width*height*3> pixels{};
+    std::vector<std::uint8_t> pixels = std::vector<std::uint8_t>(width*height*3);
 
     std::uint32_t pixel(int x, int y) const {
         const auto* p = &pixels[3*(y*width + x)];
@@ -31,6 +33,10 @@ struct Camera {
     std::uint32_t (*floorPaint)(double x, double y) = nullptr;
     std::uint32_t (*bodyColor)(std::size_t index) = nullptr;
     std::array<std::uint32_t,3> (*obstacleColors)(std::size_t index) = nullptr;
+    // Sample the visible face at a point relative to the obstacle center, in meters.
+    using Texture = std::function<std::uint32_t(std::size_t index, int axis, sim::Vec3 point,
+                                                sim::Vec3 half, std::uint32_t color)>;
+    Texture obstacleTexture{};
 
     // Ray through the pixel center in camera axes, 90 degree horizontal FOV.
     static sim::Vec3 ray(int x, int y) {

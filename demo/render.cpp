@@ -12,39 +12,36 @@ constexpr Color rubber = 0x222733, steel = 0x535e6b;
 constexpr Color fault = 0xff5250;
 const Quat sideways = Quat::axisAngle({1,0,0}, pi/2);
 
-void drawRoom(Raster& r, const std::vector<Box>& map) {
+void drawRoom(Raster& r, const std::vector<Box>& map, const Room& room) {
+    const RoomTexture texture{room.seed};
+    auto paintedBox = [&](std::size_t i, Color base) {
+        const Box& b = map[i];
+        r.box(b.center,b.half,[&](int axis, Vec3 p) {
+            return texture(i,axis,p,b.half,base);
+        });
+    };
     // Only the overhead view cuts away the ceiling and the two near walls.
     for (std::size_t i = 1; i <= 4; ++i) {
         const Box& wall = map[i];
         Vec3 h = wall.half, p = wall.center;
         const bool near = dot({p.x,p.y,0},eye) > 0;
-        if (near) p.z = h.z = 0.07;
-        r.box(p,h,0x859eb3);
+        if (near) {
+            p.z = h.z = 0.07;
+            r.box(p,h,0x859eb3);
+        } else paintedBox(i,0x859eb3);
         r.box(p + Vec3{0,0,h.z}, {h.x+0.01,h.y+0.01,0.018}, 0xcddae4);
         if (near) continue;
         r.box({p.x,p.y,0.10}, {h.x+0.012,h.y+0.012,0.10}, 0x445b70);
         r.box({p.x,p.y,2*h.z-0.20}, {h.x+0.01,h.y+0.01,0.07}, 0x41556d);
-        const Vec3 axis = h.x > h.y ? Vec3{1,0,0} : Vec3{0,1,0};
-        const int panels = int(std::max(h.x,h.y));
-        for (int j = -panels; j <= panels; ++j)
-            r.box(p + j*axis,{0.066,0.066,h.z},0x69849a);
     }
-    for (std::size_t i = Room::firstBox; i < map.size(); ++i) {
-        const Box& box = map[i];
-        const Vec3 h = box.half, top = box.center + Vec3{0,0,h.z};
-        const auto color = roomColors(i)[2];
-        r.box(box.center,h,color);
-        // Packing tape over the lid and a shipping label on the front.
-        r.box(top,{0.056,h.y+0.002,0.003},mix(color,white,0.5));
-        r.box(top - Vec3{0,h.y,0.056},{0.056,0.003,0.056},mix(color,white,0.5));
-        const Vec3 label = top + Vec3{0.12-h.x,-h.y-0.004,-0.13};
-        r.box(label,{0.075,0.002,0.053},white);
-        r.box(label+Vec3{0,-0.004,0.013},{0.051,0.002,0.014},steel);
-    }
+    for (std::size_t i = Room::firstBox; i < map.size(); ++i)
+        paintedBox(i,roomColors(i)[2]);
 }
 
 // Paint and shade the static floor once by projecting samples back to Z=0.
-void ground(Raster& r, const std::vector<Box>& map, bool room) {
+void ground(Raster& r, const Scene& scene) {
+    const auto& map = scene.world.obstacles;
+    const bool room = !scene.hasRover();
     const Box& slab = map.front();
     for (int y = 0; y < height*2; ++y) {
         const double v = (y-r.originY)/(2*r.scale*se);
@@ -77,7 +74,7 @@ void ground(Raster& r, const std::vector<Box>& map, bool room) {
     }
     r.box(slab.center - Vec3{0,0,0.001}, slab.half, 0x4e6174);
     r.box({0,0,-0.075}, {slab.half.x+0.002,slab.half.y+0.002,0.014}, 0x253343);
-    if (room) return drawRoom(r,map);
+    if (room) return drawRoom(r,map,*scene.scenario->room);
     for (std::size_t i = 1; i < map.size(); ++i) {
         const Box& b = map[i];
         const Vec3 top = b.center + Vec3{0,0,b.half.z};
@@ -190,7 +187,7 @@ Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*
         raster.originY = 756;
         raster.scale = 57;
     }
-    ground(raster, scene.world.obstacles, !scene.hasRover());
+    ground(raster,scene);
     raster.resolve(background.data(), 0, 0, width, height);
 }
 

@@ -144,7 +144,7 @@ bool Window::initialize(int width, int height, const char* title) {
     if (!rgb || maxWords < 6 + width_) return false;
     rows_ = (maxWords - 6) / width_;
 
-    // GetKeyboardMapping identifies Escape and Q on the current layout.
+    // GetKeyboardMapping identifies the keys on the current layout.
     Word first = (setup[6] >> 16) & 255, last = setup[6] >> 24;
     Word reply[8];
     if (last < first || !request(fd, {101, first | ((last - first + 1) << 8)})
@@ -153,10 +153,7 @@ bool Window::initialize(int width, int height, const char* title) {
     if (!stride || reply[1] != stride * (last - first + 1)) return false;
     std::vector<Word> keys(reply[1]);
     if (!readAll(fd, keys.data(), keys.size() * 4)) return false;
-    for (Word k = first; k <= last; ++k) {
-        Word symbol = keys[(k - first) * stride];
-        quitKey_[k] = symbol == 0xff1b || symbol == 'q' || symbol == 'Q';
-    }
+    for (Word k = first; k <= last; ++k) keys_[k] = keys[(k - first) * stride];
 
     window_ = setup[1];
     pixmap_ = window_ + 1;
@@ -165,9 +162,10 @@ bool Window::initialize(int width, int height, const char* title) {
     close_ = atom(fd, "WM_DELETE_WINDOW");
     Word size = pack(width_, height_), titleLen = Word(std::strlen(title));
     Word hints[18]{(1 << 4) | (1 << 5), 0, 0, 0, 0, width_, height_, width_, height_};
-    // Create a fixed-size window, subscribing to key presses and structure changes.
+    // KeyPress, ButtonPress, ButtonRelease, ButtonMotion, Exposure, StructureNotify.
+    constexpr Word events = 1 | (1 << 2) | (1 << 3) | (1 << 13) | (1 << 15) | (1 << 17);
     return protocols_ && close_
-        && request(fd, {1, window_, setup[screen], 0, size, pack(0, 1), 0, 1 << 11, 1 | (1 << 17)})
+        && request(fd, {1, window_, setup[screen], 0, size, pack(0, 1), 0, 1 << 11, events})
         && request(fd, {53 | (24 << 8), pixmap_, window_, size}) // CreatePixmap
         && request(fd, {55, gc_, window_, 1 << 16, 0}) // CreateGC, no GraphicsExpose
         && request(fd, {18, window_, 39, 31, 8, titleLen}, title, titleLen) // WM_NAME
@@ -176,17 +174,59 @@ bool Window::initialize(int width, int height, const char* title) {
         && request(fd, {8, window_}); // MapWindow
 }
 
-bool Window::present(const std::uint32_t* pixels) {
-    if (!pixels || socket_ < 0) return false;
+bool Window::poll(ViewInput& input) {
+    constexpr Word keyPress = 2, buttonPress = 4, buttonRelease = 5, motion = 6;
+    input = {};
+    if (socket_ < 0) return false;
     pollfd pending{socket_, POLLIN, 0};
-    while (poll(&pending, 1, 0) > 0) {
+    while (::poll(&pending, 1, 0) > 0) {
         Word event[8];
         if (!readAll(socket_, event, sizeof event)) return false;
-        unsigned type = event[0] & 127;
-        if (type == 0 || type == 17 || (type == 2 && quitKey_[(event[0] >> 8) & 255])
+        const Word type = event[0] & 127, detail = (event[0] >> 8) & 255;
+        if (type == 0 || type == 17
             || (type == 33 && event[2] == protocols_ && event[3] == close_)) return false;
+        if (type == 12) input.redraw = true; // Expose
+        if (type == keyPress) {
+            constexpr int step = 24;
+            switch (keys_[detail]) {
+                case 0xff1b: case 'q': case 'Q': return false;
+                case 0xff51: input.orbitX -= step; break; // Left
+                case 0xff52: input.orbitY -= step; break; // Up
+                case 0xff53: input.orbitX += step; break; // Right
+                case 0xff54: input.orbitY += step; break; // Down
+                case 'a': case 'A': input.panX -= step; break;
+                case 'd': case 'D': input.panX += step; break;
+                case 'w': case 'W': input.panY -= step; break;
+                case 's': case 'S': input.panY += step; break;
+                case '+': case '=': case 0xffab: ++input.zoom; break;
+                case '-': case 0xffad: --input.zoom; break;
+                case 'r': case 'R': input = {}; input.reset = true; break;
+            }
+        } else if (type == buttonPress && (detail == 4 || detail == 5)) {
+            input.zoom += detail == 4 ? 1 : -1;
+        } else if (type == motion || ((type == buttonPress || type == buttonRelease) && detail <= 3)) {
+            // Button press establishes the anchor. Motion and release carry
+            // the buttons held before the event and signed window coordinates.
+            const int x = std::int16_t(event[6]), y = std::int16_t(event[6] >> 16);
+            const Word buttons = type == buttonPress ? 0 : event[7];
+            if (buttons & (1 << 8)) {
+                input.orbitX += x - mouseX_;
+                input.orbitY += y - mouseY_;
+            } else if (buttons & ((1 << 9) | (1 << 10))) {
+                input.panX += x - mouseX_;
+                input.panY += y - mouseY_;
+            }
+            mouseX_ = x;
+            mouseY_ = y;
+        }
     }
+    input.redraw = input.redraw || input.reset || input.orbitX || input.orbitY
+                   || input.panX || input.panY || input.zoom;
+    return true;
+}
 
+bool Window::present(const std::uint32_t* pixels) {
+    if (!pixels || socket_ < 0) return false;
     // PutImage in strips within the server's request limit, then one CopyArea.
     for (unsigned y = 0; y < height_; y += rows_) {
         unsigned h = std::min(rows_, height_ - y);
@@ -203,6 +243,7 @@ bool Window::present(const std::uint32_t* pixels) {
 namespace demo {
 Window::~Window() = default;
 bool Window::open(int, int, const char*) { return false; }
+bool Window::poll(ViewInput&) { return false; }
 bool Window::present(const std::uint32_t*) { return false; }
 } // namespace demo
 

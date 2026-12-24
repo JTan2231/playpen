@@ -31,6 +31,15 @@ inline void text(Color* image, int x, int y, const char* str, Color ink, int siz
     }
 }
 
+// Sample the center of each preview pixel from the latest on-board frame.
+inline void preview(Color* image, const robots::RgbFrame& view, int x, int y, int w, int h) {
+    for (int j = 0; j < h; ++j) {
+        const int v = (2*j+1)*view.height/(2*h);
+        for (int i = 0; i < w; ++i)
+            image[(y+j)*width + x+i] = view.pixel((2*i+1)*view.width/(2*w),v);
+    }
+}
+
 inline void telemetry(Color* image, const Scene& scene) {
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
@@ -69,16 +78,13 @@ inline void telemetry(Color* image, const Scene& scene) {
         std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-Room::firstBox);
         text(image,624,25,number,muted);
 
-        // Enlarge the latest on-board image with no additional rendering.
         const auto& view = scene.quad.sensors.latest(camera).value;
-        constexpr int x = 738, y = 202, zoom = 4;
+        constexpr int x = 738, y = 202, w = 256, h = 192;
         text(image,x,y-29,"QUAD CAMERA",aqua);
         std::snprintf(number,sizeof number,"%d HZ",tickRate/framePeriod);
         text(image,x+196,y-29,number,muted);
-        rect(x-2,y-2,zoom*view.width+4,zoom*view.height+4,rule);
-        for (int j = 0; j < view.height; ++j)
-            for (int i = 0; i < view.width; ++i)
-                rect(x+zoom*i,y+zoom*j,zoom,zoom,view.pixel(i,j));
+        rect(x-2,y-2,w+4,h+4,rule);
+        preview(image,view,x,y,w,h);
         text(image,x,411,"MOUNT",muted);
         std::snprintf(number,sizeof number,"%4.1f DEG DOWN",room.cameraAngle);
         text(image,x+100,411,number,light);
@@ -147,10 +153,9 @@ inline void telemetry(Color* image, const Scene& scene) {
             text(image,x+291,598,number,light);
             const auto& view = feeds.latest(camera).value;
             const bool frozen = active && sensor == SensorFault::offline;
-            rect(x+399,569,view.width+2,view.height+2,frozen ? fault : rule);
-            for (int j = 0; j < view.height; ++j)
-                for (int i = 0; i < view.width; ++i)
-                    image[(570+j)*width+x+400+i] = view.pixel(i,j);
+            constexpr int w = 64, h = 48;
+            rect(x+399,569,w+2,h+2,frozen ? fault : rule);
+            preview(image,view,x+400,570,w,h);
             text(image,x+415,623,frozen ? "FROZEN" : "CAMERA",frozen ? fault : muted,1);
             continue;
         }

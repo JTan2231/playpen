@@ -20,6 +20,9 @@ inline const robots::Stream<robots::ImuReading> imu{"imu"};
 inline const robots::Stream<robots::RgbFrame> camera{"camera"};
 inline const robots::CameraMount roverLens{{0.46,0,0.12}, sim::Quat::axisAngle({0,1,0},sim::pi/12)};
 inline const robots::CameraMount quadLens{{0,0.04,-0.06}, sim::Quat::axisAngle({0,1,0},sim::pi/2)};
+inline robots::CameraMount roomLens(double degrees) {
+    return {quadLens.offset, sim::Quat::axisAngle({0,1,0},degrees*sim::pi/180)};
+}
 
 // Known launch poses and mission geometry are shared with the simulator.
 // Each controller maintains its own estimate from its robot's observations.

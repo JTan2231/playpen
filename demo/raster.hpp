@@ -1,28 +1,21 @@
 #pragma once
 
+#include "color.hpp"
 #include "../physics/math.hpp"
 #include <algorithm>
-#include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace demo {
 
 using sim::Vec3;
 using sim::Quat;
-using Color = std::uint32_t;
 
 constexpr int width = 1024, height = 640;
 constexpr int pitch = 2*width;
 constexpr double ca = 0.9659258263, sa = 0.2588190451;
 constexpr double ce = 0.7547095802, se = 0.6560590290;
 constexpr Vec3 eye{sa*ce, -ca*ce, se};
-
-inline Color mix(Color a, Color b, double t) {
-    const unsigned f = unsigned(256 * std::clamp(t, 0.0, 1.0));
-    constexpr unsigned rb = 0xff00ff;
-    return ((((a & rb)*(256-f) + (b & rb)*f) >> 8) & rb)
-         | ((((a & 0xff00)*(256-f) + (b & 0xff00)*f) >> 8) & 0xff00);
-}
 
 inline Color shade(Color c, Vec3 normal) {
     const double light = 0.70 + 0.27*normal.z - 0.22*normal.x - 0.13*normal.y;
@@ -42,8 +35,15 @@ struct Raster {
                 originY + 2*scale*(se*(sa*p.x - ca*p.y) - ce*p.z), dot(p,eye)};
     }
 
+    Vec3 unproject(int x, int y, double depth) const {
+        const double u = (x-originX)/(2*scale), v = (y-originY)/(2*scale);
+        const double along = se*v + ce*depth;
+        return {ca*u + sa*along, sa*u - ca*along, se*depth - ce*v};
+    }
+
     // Scanline interpolation of screen-space triangles, including depth.
-    void triangle(Vec3 a, Vec3 b, Vec3 c, Color color, double opacity = 1) {
+    template<class Paint>
+    void paintTriangle(Vec3 a, Vec3 b, Vec3 c, Paint paint, double opacity = 1) {
         if (a.y > b.y) std::swap(a,b);
         if (a.y > c.y) std::swap(a,c);
         if (b.y > c.y) std::swap(b,c);
@@ -62,10 +62,15 @@ struct Raster {
             double z = l.z + (x0-l.x)*dz;
             for (int x = x0; x < x1; ++x, z += dz) {
                 Sample& s = samples[y*pitch + x];
-                if (z > s.depth)
-                    s = {opacity < 1 ? mix(s.rgb, color, opacity) : color, float(z)};
+                if (z <= s.depth) continue;
+                const Color color = paint(x,y,z);
+                s = {opacity < 1 ? mix(s.rgb, color, opacity) : color, float(z)};
             }
         }
+    }
+
+    void triangle(Vec3 a, Vec3 b, Vec3 c, Color color, double opacity = 1) {
+        paintTriangle(a,b,c,[color](int,int,double) { return color; },opacity);
     }
 
     void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color) {
@@ -73,14 +78,26 @@ struct Raster {
         triangle(a,c,d,color);
     }
 
-    void box(Vec3 center, Vec3 half, Color color, Quat q = {}) {
+    // Paint can be a solid color or a function of the face axis and local point.
+    template<class Paint>
+    void box(Vec3 center, Vec3 half, Paint paint, Quat q = {}) {
         const Vec3 axis[] = {q.rotate({1,0,0}), q.rotate({0,1,0}), q.rotate({0,0,1})};
         for (int i = 0; i < 3; ++i) {
             const int j = (i+1)%3, k = (i+2)%3;
             const Vec3 n = dot(axis[i],eye) < 0 ? -axis[i] : axis[i];
             const Vec3 p = center + half[i]*n;
             const Vec3 u = half[j]*axis[j], v = half[k]*axis[k];
-            quad(project(p-u-v), project(p+u-v), project(p+u+v), project(p-u+v), shade(color,n));
+            const Vec3 a = project(p-u-v), b = project(p+u-v), c = project(p+u+v), d = project(p-u+v);
+            if constexpr (std::is_integral_v<Paint>) {
+                quad(a,b,c,d,shade(paint,n));
+            } else {
+                auto sample = [&](int x, int y, double depth) {
+                    const Vec3 local = q.inverseRotate(unproject(x,y,depth) - center);
+                    return shade(paint(i,local),n);
+                };
+                paintTriangle(a,b,c,sample);
+                paintTriangle(a,c,d,sample);
+            }
         }
     }
 

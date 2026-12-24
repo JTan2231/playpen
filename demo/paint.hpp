@@ -1,5 +1,6 @@
 #pragma once
 
+#include "color.hpp"
 #include "control.hpp"
 #include "scenarios.hpp"
 #include <algorithm>
@@ -38,6 +39,65 @@ inline std::array<std::uint32_t,3> roomColors(std::size_t i) {
     };
     return cartons[(i-Room::firstBox) % std::size(cartons)];
 }
+
+struct RoomTexture {
+    std::uint32_t seed;
+
+    // Only obstacle and panel IDs affect the design, never pixels or frame time.
+    static std::uint32_t variant(std::uint32_t n) {
+        n = (n ^ (n >> 16)) * 0x7feb352du;
+        n = (n ^ (n >> 15)) * 0x846ca68bu;
+        return n ^ (n >> 16);
+    }
+
+    Color operator()(std::size_t index, int axis, sim::Vec3 p, sim::Vec3 h, Color base) const {
+        const auto style = variant(seed + 0x9e3779b9u * std::uint32_t(index));
+        if (index >= Room::firstBox) return carton(style,axis,p,h,base);
+        if (index == 0 || index > 4 || axis == 2) return base;
+        return wall(style,p[1-axis],p.z+h.z,h[1-axis],base);
+    }
+
+    // One stripe runs across the wall, stepping up over a group of panels.
+    static Color wall(std::uint32_t style, double x, double z, double span, Color base) {
+        if (std::abs(x-std::round(x)) < 0.066) return mix(base,0x24364a,0.3);
+        constexpr Color stripes[] = {0x86d2cf,0xf5be76,0xaccff4,0xc2e1ee};
+        const double center = span * (0.08*(style%13) - 0.48);
+        const double width = 1.6 + 0.2*((style >> 4)%5);
+        const double rise = std::clamp(width - std::abs(x-center), 0.0, 1.0);
+        const double line = 1.05 + 0.1*((style >> 8)%5) + 0.85*rise;
+        if (z < line) base = mix(base,0x263e58,0.45);
+        else if (z < line+0.19) return stripes[(style >> 12)%4];
+        const auto panel = variant(style + int(std::floor(x)));
+        return mix(base,white,0.045*(panel%5));
+    }
+
+    static Color carton(std::uint32_t style, int axis, sim::Vec3 p, sim::Vec3 h, Color base) {
+        // Tape wraps over the lid. A small shipping label goes on the front.
+        if (axis == 1 && p.y < 0) {
+            const double x = std::abs(p.x+h.x-0.12), y = p.z-h.z+0.13;
+            if (x < 0.075 && std::abs(y) < 0.053)
+                return x < 0.051 && std::abs(y-0.013) < 0.014 ? 0x535e6b : white;
+        }
+        const int across = (style >> 8)%2;
+        if (axis != across && std::abs(p[across]) < 0.056 && h.z-p.z < 0.112)
+            return mix(base,white,0.50);
+
+        // Scale a broad two-tone print to each face, including small cartons.
+        const int horizontal = axis == 0 ? 1 : 0, vertical = axis == 2 ? 1 : 2;
+        const double u = (style & 1 ? -1 : 1)*p[horizontal]/h[horizontal];
+        const double v = (style & 2 ? -1 : 1)*p[vertical]/h[vertical];
+        double edge = 0.06*((style >> 4)%9) - 0.24;
+        switch ((style >> 2)%4) {
+            case 0: edge += 0.65*u; break;
+            case 1: edge += 0.65*std::abs(u)-0.35; break;
+            case 2: edge += 0.65*u*u-0.30; break;
+            case 3: edge += 0.50*std::clamp(3*u,-1.0,1.0); break;
+        }
+        if (v < edge-0.16) return mix(base,0x263e58,0.18);
+        if (v < edge+0.16) return mix(base,white,0.20);
+        return base;
+    }
+};
 
 inline std::uint32_t paint(double x, double y) {
     const double ax = std::abs(x), ay = std::abs(y);

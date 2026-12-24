@@ -1,4 +1,6 @@
+#include "reconstruction.hpp"
 #include "render.hpp"
+#include "viewer.hpp"
 #include "window.hpp"
 #include <charconv>
 #include <chrono>
@@ -10,6 +12,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/ioctl.h>
@@ -41,20 +44,44 @@ int headless(int runs) {
     return 0;
 }
 
-int roomReport(const Scenario* preset) {
+int writeImage(const Color* pixels) {
+    std::printf("P6\n%d %d\n255\n",width,height);
+    for (int y = 0; y < height; ++y) {
+        unsigned char row[3*width];
+        for (int x = 0; x < width; ++x) {
+            const Color c = pixels[y*width+x];
+            row[3*x] = c >> 16;
+            row[3*x+1] = c >> 8;
+            row[3*x+2] = c;
+        }
+        if (std::fwrite(row,1,sizeof row,stdout) != sizeof row) return 1;
+    }
+    return 0;
+}
+
+int roomReport(const Scenario* preset, bool capture = false) {
     Scene s(preset);
     const auto& room = *preset->room;
+    RoomScan scan(room.cameraAngle);
+    scan.read(s.quad.sensors);
     double peak = 0, travel = 0;
     while (s.ticks < Scene::duration*Scene::hz) {
         const auto previous = s.drone().position;
         s.step();
+        scan.read(s.quad.sensors);
         peak = std::max(peak,s.drone().position.z);
         travel += sim::length(s.drone().position - previous);
     }
+    auto model = scan.splats();
+    if (capture) {
+        SplatViewer viewer(std::move(model));
+        return writeImage(viewer.frame());
+    }
     std::printf("Room circuit: seed %u, %zu boxes, camera %g deg down\n"
-                "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n",
+                "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
+                "Room scan: %d RGB frames, %zu Gaussians\n",
                 room.seed, s.world.obstacles.size()-Room::firstBox, room.cameraAngle, travel, peak,
-                sim::length(s.drone().position - roomStart));
+                sim::length(s.drone().position - roomStart),scan.frames(),model.size());
     return 0;
 }
 
@@ -98,9 +125,10 @@ struct Playback {
         if (reel) advance(stop - clip);
     }
 
-    void advance(int ticks) {
+    void advance(int ticks, RoomScan* scan = nullptr) {
         for (int i = 0; i < ticks; ++i) {
             scene.step();
+            if (scan) scan->read(scene.quad.sensors);
             if (healthy) healthy->step();
         }
     }
@@ -114,19 +142,7 @@ int snapshot(double time, const Scenario* preset) {
     Playback run(preset,false);
     run.advance(std::lround(time*Scene::hz));
     Renderer renderer(run.scene);
-    const Color* pixels = run.frame(renderer);
-    std::printf("P6\n%d %d\n255\n",width,height);
-    for (int y = 0; y < height; ++y) {
-        unsigned char row[3*width];
-        for (int x = 0; x < width; ++x) {
-            const Color c = pixels[y*width+x];
-            row[3*x] = c >> 16;
-            row[3*x+1] = c >> 8;
-            row[3*x+2] = c;
-        }
-        if (std::fwrite(row,1,sizeof row,stdout) != sizeof row) return 1;
-    }
-    return 0;
+    return writeImage(run.frame(renderer));
 }
 
 int cameraSnapshot(double time, const Scenario* preset, bool rover) {
@@ -189,6 +205,19 @@ void terminal(const Color* pixels, const Scene& scene) {
     std::fflush(stdout);
 }
 
+void inspect(Window& window, const RoomScan& scan) {
+    SplatViewer viewer(scan.splats());
+    ViewInput input;
+    if (!window.present(viewer.frame())) return;
+    while (!quit && window.poll(input)) {
+        if (viewer.update(input)) {
+            if (!window.present(viewer.frame())) return;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+}
+
 int play(bool useTerminal, bool once, const Cases& cases) {
     Window window;
     if (!useTerminal && !window.open(width,height,"Playpen | Robotics")) {
@@ -206,15 +235,26 @@ int play(bool useTerminal, bool once, const Cases& cases) {
     auto nextRun = [&] { return Playback(cases[index],cases.size() > 1); };
     auto run = nextRun();
     Renderer renderer(run.scene);
+    std::optional<RoomScan> scan;
+    if (!useTerminal && !run.scene.hasRover()) {
+        scan.emplace(run.scene.scenario->room->cameraAngle);
+        scan->read(run.scene.quad.sensors);
+    }
     const int fps = useTerminal ? 24 : 60;
     if (useTerminal) std::fputs("\033[?1049h\033[?25l",stdout);
     auto deadline = Clock::now();
     while (!quit) {
+        ViewInput input;
+        if (!useTerminal && !window.poll(input)) break;
         const Color* pixels = run.frame(renderer);
         if (useTerminal) terminal(pixels,run.scene);
         else if (!window.present(pixels)) break;
-        run.advance(Scene::hz/fps);
+        run.advance(Scene::hz/fps,scan ? &*scan : nullptr);
         if (run.scene.ticks == run.stop) {
+            if (scan) {
+                inspect(window,*scan);
+                break;
+            }
             index = (index + 1) % cases.size();
             if (once && index == 0) break;
             run = nextRun();
@@ -296,6 +336,7 @@ int main(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && (option("--once") || option("--terminal"))))
         return play(option("--terminal"),option("--once"),cases);
     if (argc == 2 && option("--headless")) return report(cases);
+    if (argc == 2 && option("--splat") && preset && preset->room) return roomReport(preset,true);
     if (!reel && (argc == 3 || (argc == 4 && option("--camera")))) {
         const char* number = argv[argc-1];
         char* end;
@@ -319,6 +360,7 @@ int main(int argc, char** argv) {
               "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
               "Room only: add [--seed N] [--camera-angle degrees] after --scenario room.\n"
               "Both default to random. 0 looks forward, 90 looks straight down. Only --camera quad is available.\n"
+              "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.");
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
