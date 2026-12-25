@@ -1,2 +1,3 @@
 - Do not add new documentation to README.md.
 - Do not add or run automated tests.
+- Do not run simulations for validation unless the user explicitly states a clear criterion that requires a simulation to verify.

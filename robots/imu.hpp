@@ -5,7 +5,7 @@
 
 namespace robots {
 
-// Ideal six-axis IMU at the center of mass. Both vectors use body axes.
+// Six-axis IMU at the center of mass. Both vectors use body axes.
 struct ImuReading {
     sim::Vec3 specificForce; // m/s^2, +9.81 on Z when upright at rest
     sim::Vec3 angularRate;   // rad/s

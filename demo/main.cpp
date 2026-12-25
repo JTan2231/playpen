@@ -452,8 +452,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
     }
     // Apply defaults last so explicit levels take precedence in either order.
     if (seen.count("--noisy")) {
-        if (!noise.imu) noise.imu = SensorNoise::standard;
-        if (!noise.camera) noise.camera = SensorNoise::standard;
+        if (!seen.count("--imu-noise")) noise.imu = SensorNoise::standard;
+        if (!seen.count("--camera-noise")) noise.camera = SensorNoise::standard;
     }
     // Choose once per invocation. The same seed and space count reproduce
     // the layout regardless of any camera angle override.
@@ -544,7 +544,7 @@ int main(int argc, char** argv) try {
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
               "                                       Apartment defaults to 52 degrees, or 40 with --tour.\n"
               "  --noisy                              Set camera and IMU noise to level 50 unless overridden.\n"
-              "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default clean).\n"
+              "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default 5).\n"
               "  --camera-noise N                     Black and white pixel noise, 1 to 100 (default clean).\n"
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect over TCP loopback (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  Scanning and guided flight need both streams (default camera,imu).\n"

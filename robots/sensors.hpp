@@ -18,7 +18,7 @@ inline CameraMount quadCameraMount(double degrees) {
 // Zero leaves a stream clean. Levels 1–100 scale linearly.
 struct SensorNoise {
     static constexpr unsigned standard = 50;
-    unsigned imu = 0, camera = 0;
+    unsigned imu = 5, camera = 0;
 
     bool enabled() const { return imu || camera; }
 };
