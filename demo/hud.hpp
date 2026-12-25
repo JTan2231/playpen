@@ -87,7 +87,10 @@ inline void telemetry(Color* image, const Scene& scene) {
     rect(840,21,1,21,rule);
     const auto& preset = scene.scenario;
     if (preset) {
-        text(image,236,24,preset->room && preset->room->guided ? "ROOM SURVEY" : preset->title,light);
+        const char* title = preset->title;
+        if (preset->room && preset->room->guided)
+            title = preset->room->apartment ? "APARTMENT SURVEY" : "ROOM SURVEY";
+        text(image,236,24,title,light);
         if (preset->hasFault()) {
             rect(604,26,11,11,0xb8cbff);
             text(image,623,25,"HEALTHY",0xb8cbff);
@@ -101,8 +104,12 @@ inline void telemetry(Color* image, const Scene& scene) {
     double progress = scene.time()/Scene::duration;
     if (preset && preset->room) {
         const auto& room = *preset->room;
-        std::snprintf(number,sizeof number,"SEED %u",scene.indoor.seed);
-        text(image,room.guided ? 400 : 420,25,number,muted);
+        if (room.apartment) {
+            text(image,452,25,scene.indoor.spaces[scene.currentSpace].name,aqua);
+        } else {
+            std::snprintf(number,sizeof number,"SEED %u",scene.indoor.seed);
+            text(image,room.guided ? 400 : 420,25,number,muted);
+        }
         const auto& noise = scene.quad.sensors.config().noise;
         if (noise.enabled())
             text(image,236,48,("NOISE  " + noiseLevels(noise)).c_str(),amber,1);
@@ -110,7 +117,7 @@ inline void telemetry(Color* image, const Scene& scene) {
             const auto phase = surveyPhase(scene);
             text(image,604,25,phase.label,muted);
             progress = phase.progress;
-        } else {
+        } else if (!room.apartment) {
             std::snprintf(number,sizeof number,"%zu BOXES",scene.world.obstacles.size()-scene.indoor.firstBox);
             text(image,624,25,number,muted);
         }
@@ -128,10 +135,10 @@ inline void telemetry(Color* image, const Scene& scene) {
         const int n = std::snprintf(number,sizeof number,"%zu/%zu VISITED",
                                     scene.spacesVisited(),scene.indoor.spaces.size());
         text(image,x+w-6*n,88,number,muted,1);
-        rect(x,117,14,14,roomPaint(0.5,0.5,false));
+        rect(x,117,14,14,room.apartment ? apartmentWood : roomFloor);
         std::snprintf(number,sizeof number,"%zu ROOM%s",rooms,rooms == 1 ? "" : "S");
         text(image,x+24,117,number,light);
-        rect(x+136,117,14,14,roomPaint(0.5,0.5,true));
+        rect(x+136,117,14,14,room.apartment ? apartmentRunner : hallFloor);
         std::snprintf(number,sizeof number,"%zu HALL%s",halls,halls == 1 ? "" : "S");
         text(image,x+160,117,number,light);
         rect(x,151,w,1,rule);

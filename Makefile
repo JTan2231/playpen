@@ -7,15 +7,15 @@ VEHICLES = $(PHYSICS) build/robots/vehicles.o
 SENSORS = build/robots/camera.o build/robots/sensors.o
 SCAN = build/network/wifi.o build/robots/discovery.o build/robots/reconstruction.o build/robots/network.o
 ROBOTS = $(VEHICLES) $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
-MAPS = build/demo/indoor.o build/demo/maps.o
+MAPS = build/demo/indoor.o build/demo/maps.o build/demo/apartment.o
 SCENE = $(ROBOTS) $(MAPS) build/demo/routes.o build/demo/setup.o build/demo/scene.o
 DEMO = $(SCENE) build/demo/viewer.o build/demo/render.o build/demo/window.o build/demo/main.o
 TESTS = build/tests/contacts build/tests/vehicles build/tests/streams build/tests/camera \
         build/tests/robot_sensors build/tests/robots build/tests/scene build/tests/faults build/tests/sensors \
-        build/tests/network build/tests/room build/tests/splat \
+        build/tests/network build/tests/room build/tests/apartment build/tests/splat \
         build/tests/completeness build/tests/discovery build/tests/indoor build/tests/navigation build/tests/return
 
-.PHONY: all run faults sensors room test bench clean
+.PHONY: all run faults sensors room apartment test bench clean
 all: playpen
 
 playpen: $(DEMO)
@@ -37,6 +37,9 @@ sensors: playpen
 room: playpen
 	./playpen --scenario room --once
 
+apartment: playpen
+	./playpen --scenario apartment --once
+
 test: $(TESTS)
 	@for t in $^; do ./$$t || exit 1; done
 
@@ -52,6 +55,7 @@ build/tests/indoor: build/tests/indoor.o build/demo/indoor.o
 build/tests/navigation: build/tests/navigation.o $(MAPS) build/robots/camera.o build/robots/discovery.o build/robots/navigation.o
 build/tests/return: build/tests/return.o $(SCENE)
 build/tests/room: build/tests/room.o $(SCENE) build/demo/render.o build/tests/ground_truth.o
+build/tests/apartment: build/tests/apartment.o $(SCENE) build/demo/render.o
 build/tests/splat: build/tests/splat.o build/demo/viewer.o $(ROBOTS)
 build/tests/discovery: build/tests/discovery.o build/robots/discovery.o build/robots/navigation.o
 build/tests/completeness: build/tests/completeness.o build/tests/ground_truth.o

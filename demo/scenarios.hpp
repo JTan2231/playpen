@@ -14,11 +14,21 @@ using robots::ticksAt;
 struct Room {
     IndoorSource map{};
     double cameraAngle = 45; // Degrees down from body forward.
+    bool apartment = false; // Use the fixed floor plan instead of the generated map.
     robots::WifiSettings wifi{};
     bool guided = false;
     double minGain = robots::defaultMinGain;
     robots::SensorNoise noise{};
 };
+
+inline constexpr Room apartmentPreset = [] {
+    Room room;
+    room.apartment = true;
+    room.cameraAngle = 40;
+    // The tiled floors keep yielding matches long after the first tour.
+    room.minGain = 0.8;
+    return room;
+}();
 
 // Both robots use FL, FR, RL, RR motor order. Sensor faults leave the
 // motor mask empty and affect the observations sent to the controllers.
@@ -70,7 +80,8 @@ inline constexpr Scenario scenarios[] = {
     sensorCase("bias",    "CONSTANT IMU BIAS", SensorFault::bias),
     sensorCase("dropout", "SENSORS OFF FOR 400 MS", SensorFault::offline, outage, ticksAt(400)),
     sensorCase("offline", "SENSORS OFFLINE", SensorFault::offline, outage),
-    {"room", "ROOM CIRCUIT", 0, 1, 0, 0, 0, SensorFault::none, Room{}}
+    {"room", "ROOM CIRCUIT", 0, 1, 0, 0, 0, SensorFault::none, Room{}},
+    {"apartment", "APARTMENT TOUR", 0, 1, 0, 0, 0, SensorFault::none, apartmentPreset}
 };
 
 inline const Scenario* findScenario(const char* id) {

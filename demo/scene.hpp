@@ -19,6 +19,7 @@ struct Scene {
     std::optional<robots::RoomNetwork> network;
     int ticks = 0;
     double distance = 0;
+    std::size_t currentSpace = 0;
 
     std::optional<Scenario> scenario;
 

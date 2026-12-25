@@ -133,29 +133,35 @@ int roomReport(const Scenario* preset, bool capture = false) {
     const auto model = host.splats();
     const auto& discovery = host.discovery();
     const auto halls = s.indoor.hallCount();
-    std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n"
-                "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
+    if (room.apartment) {
+        std::printf("Apartment %s: %zu rooms, %zu hallway, camera %g deg down\n",
+                    room.guided ? "survey" : "tour",s.indoor.spaces.size()-halls,halls,room.cameraAngle);
+    } else {
+        std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n",
+                    room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
+                    halls == 1 ? "" : "s",s.world.obstacles.size()-s.indoor.firstBox,room.cameraAngle);
+    }
+    std::printf("Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
                 "Wi-Fi: quad network %u, host network %u, %s, camera %s, IMU %s\n"
                 "Host received: %d RGB frames, %d IMU samples\n"
                 "Host control: %s, %d motor commands received by quad\n"
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Room scan: %d RGB frames, %zu Gaussians\n",
-                room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
-                halls == 1 ? "" : "s",s.world.obstacles.size()-s.indoor.firstBox,room.cameraAngle,travel,peak,
-                sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
+                travel,peak,sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
                 wifi.connected() ? "connected via TCP loopback" : "offline",
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
                 stats.camera,stats.imu,stats.commands ? "on" : room.guided ? "unavailable" : "off",stats.commands,
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
     if (noise.enabled())
         std::printf("Sensor noise (1-100): %s\n",noiseLevels(noise).c_str());
-    if (room.guided) {
-        if (!stats.commands) {
-            std::puts(!wifi.connected() ? "Motors stayed off because the host was offline."
-                                        : "Motors stayed off because the host needs both camera and IMU data.");
-            return 0;
-        }
+    if (room.guided && !stats.commands) {
+        std::puts(!wifi.connected() ? "Motors stayed off because the host was offline."
+                                    : "Motors stayed off because the host needs both camera and IMU data.");
+        return 0;
+    }
+    if (room.guided || room.apartment)
         std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
+    if (room.guided) {
         const auto& search = host.progress();
         const auto& passes = search.history();
         for (std::size_t i = 0; i < passes.size(); ++i) {
@@ -219,7 +225,7 @@ int cameraSnapshot(double time, const Scenario* preset, bool rover) {
     Playback run(preset,false,true);
     const auto& scene = run.scene;
     if (rover && !scene.hasRover()) {
-        std::fprintf(stderr,"The room scenario only has a quadcopter. Use --camera quad.\n");
+        std::fprintf(stderr,"The %s scenario only has a quadcopter. Use --camera quad.\n",preset->id);
         return 1;
     }
     if (!run.seek(time)) return 1;
@@ -257,13 +263,11 @@ void terminal(const Color* pixels, const Scene& scene) {
         out += "\033[0m\r\n";
     }
     const auto& p = scene.scenario;
-    if (p && p->room && scene.guided()) {
-        const auto phase = surveyPhase(scene);
-        std::snprintf(buf,sizeof buf,"%5.2f s  %-10s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
-                      scene.time(),phase.label,scene.drone().position.z,p->room->cameraAngle,scene.indoor.seed);
-    } else if (p && p->room) {
-        std::snprintf(buf,sizeof buf,"%5.2f s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
-                      scene.time(),scene.drone().position.z,p->room->cameraAngle,scene.indoor.seed);
+    if (p && p->room) {
+        std::string label = p->room->apartment ? "Apartment" : "Seed " + std::to_string(scene.indoor.seed);
+        if (scene.guided()) label += "  " + std::string(surveyPhase(scene).label);
+        std::snprintf(buf,sizeof buf,"%5.2f s  %s  Quad %.2f m  Camera %g deg down  Ctrl+C to exit",
+                      scene.time(),label.c_str(),scene.drone().position.z,p->room->cameraAngle);
     } else if (!scene.hasRover()) {
         std::snprintf(buf,sizeof buf,"%5.2f s  Quad %.2f m  Ctrl+C to exit",
                       scene.time(),scene.drone().position.z);
@@ -352,8 +356,12 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         const char* value = argc > 2 ? argv[2] : "";
         int consumed = 2;
         const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise";
-        if (noiseLevel || name == "--seed" || name == "--spaces" ||
-            name == "--quad-network" || name == "--host-network") {
+        const bool layout = name == "--seed" || name == "--spaces";
+        if (layout && room.apartment) {
+            std::fprintf(stderr,"The apartment has a fixed layout. Use %s with --scenario room.\n",argv[1]);
+            return false;
+        }
+        if (noiseLevel || layout || name == "--quad-network" || name == "--host-network") {
             std::uint32_t number;
             const auto* end = value + std::strlen(value);
             const auto parsed = std::from_chars(value,end,number);
@@ -408,7 +416,7 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
             room.cameraAngle = angle;
         } else break;
         if (!seen.insert(name).second) {
-            std::fprintf(stderr,"Duplicate room option %s.\n",argv[1]);
+            std::fprintf(stderr,"Duplicate indoor option %s.\n",argv[1]);
             return false;
         }
         argv += consumed;
@@ -421,8 +429,13 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
     }
     // Choose once per invocation. The same seed and space count reproduce
     // the layout regardless of any camera angle override.
-    if (!seen.count("--seed")) room.map.seed = std::random_device{}();
-    if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.map.seed)() % 901) / 10.0;
+    if (room.apartment) {
+        // A steeper view lets the host see floor through the end doorway.
+        if (room.guided && !seen.count("--camera-angle")) room.cameraAngle = 52;
+    } else {
+        if (!seen.count("--seed")) room.map.seed = std::random_device{}();
+        if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.map.seed)() % 901) / 10.0;
+    }
     return true;
 }
 
@@ -487,9 +500,12 @@ int main(int argc, char** argv) try {
               "       ./playpen --sensors [--once | --terminal | --headless]\n"
               "       ./playpen --scenario NAME [--once | --terminal | --headless | --frame seconds]\n"
               "       ./playpen [--scenario NAME] --camera rover|quad seconds\n"
-              "Room only: add [--seed N] [--camera-angle degrees] after --scenario room.\n"
-              "Both default to random. 0 looks forward, 90 looks straight down. Only --camera quad is available.\n"
+              "Options for --scenario room only\n"
+              "  --seed N                             Reproduce a random layout and camera angle.\n"
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
+              "Options for --scenario room or --scenario apartment (quadcopter only)\n"
+              "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
+              "                                       Apartment defaults to 40 degrees on the tour, 52 with --guided.\n"
               "  --noisy                              Set camera and IMU noise to level 50 unless overridden.\n"
               "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default clean).\n"
               "  --camera-noise N                     Black and white pixel noise, 1 to 100 (default clean).\n"
@@ -498,12 +514,13 @@ int main(int argc, char** argv) try {
               "  --guided                             The host plans the flight and sends rotor speeds to the quad.\n"
               "                                       Orbit once, then explore. Return at the discovery cutoff. No pass limit.\n"
               "                                       Motors stay off if the host is offline or either stream is disabled.\n"
-              "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate (default %g%%, enables guidance).\n"
-              "Room --headless reports motor commands, newly discovered surface samples and the host's current view score.\n"
-              "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
+              "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate. Enables guidance.\n"
+              "                                       Defaults to %g%% in room and %g%% in apartment.\n"
+              "For both indoor scenarios, --headless reports motor commands, new samples and the host's current view score.\n"
+              "The window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
-              IndoorSource::minSpaces,IndoorSource::maxSpaces,100*defaultMinGain);
+              IndoorSource::minSpaces,IndoorSource::maxSpaces,100*defaultMinGain,100*apartmentPreset.minGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {

@@ -41,6 +41,38 @@ std::optional<Target> roomCircuit(double t) {
             std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
 }
 
+std::optional<Target> apartmentTour(double t) {
+    if (t < takeoff || t >= shutdown) return std::nullopt;
+
+    // Overlap perpendicular legs to round the hallway turns. Sum the
+    // displacement along each leg in the pilot's pad-relative frame.
+    Target aim{localStart, {}, {}, 0, 0};
+    Vec3 from = localStart;
+    double heading = 0;
+    auto leg = [&](double start, double end, Vec3 to, double yaw) {
+        const auto step = transit(std::clamp(t,start,end), {start,{},0}, {end,to-from,yaw-heading});
+        aim.position += step.position;
+        aim.velocity += step.velocity;
+        aim.acceleration += step.acceleration;
+        aim.yaw += step.yaw;
+        aim.yawRate += step.yawRate;
+        from = to;
+        heading = yaw;
+    };
+    constexpr double hall = -roomPad.x;
+    leg(takeoff, 2.6, {0,0,roomHeight}, 0.9);
+    leg(2.0, 5.8, {hall+2.5,0,roomHeight}, 0.35); // Kitchen
+    leg(5.8, 8.4, {hall,0,roomHeight}, 1.5);
+    leg(6.7, 10.3, {hall,5,roomHeight}, 3.0);
+    leg(9.0, 11.4, {hall-2.2,5,roomHeight}, 3.1); // Bedroom
+    leg(11.4, 13.9, {hall,5,roomHeight}, 1.8);
+    leg(12.8, 15.4, {hall,7.8,roomHeight}, 1.5);  // Bathroom
+    leg(15.4, 19.4, {hall,0,roomHeight}, 2.9);
+    leg(17.6, 20.9, {0,0,roomHeight}, 2.0);       // Living room
+    leg(20.4, shutdown, {0,0,0.085}, 1.0);
+    return aim;
+}
+
 std::optional<Target> courseFlight(double t) {
     if (t < takeoff || t >= shutdown) return std::nullopt;
     constexpr Waypoint path[] = {

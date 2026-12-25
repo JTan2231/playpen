@@ -54,11 +54,11 @@ bool hidesFloor(const IndoorLayout& indoor, const Wall& side, const Box& wall) {
 void drawRoom(Raster& r, const Scene& scene) {
     const auto& indoor = scene.indoor;
     const auto& map = scene.world.obstacles;
-    const RoomTexture texture{indoor.seed, indoor.spaces, indoor.firstBox};
+    const auto& texture = scene.appearance.obstacleTexture;
     auto paintedBox = [&](std::size_t i, Color base) {
         const Box& b = map[i];
         r.box(b.center,b.half,[&](int axis, Vec3 p) {
-            return texture(i,axis,p,b.half,base);
+            return texture ? texture(i,axis,p,b.half,base) : base;
         });
     };
     // Cut away ceilings and lintels. Keep the silhouette of each divider
@@ -79,7 +79,7 @@ void drawRoom(Raster& r, const Scene& scene) {
         r.box({p.x,p.y,2*h.z-0.20}, {h.x+0.01,h.y+0.01,0.07}, 0x41556d);
     }
     for (std::size_t i = indoor.firstBox; i < map.size(); ++i)
-        paintedBox(i,roomColors(i,indoor.firstBox)[2]);
+        paintedBox(i,scene.appearance.obstacleColors ? scene.appearance.obstacleColors(i)[2] : white);
 }
 
 // Paint and shade the static floor once by projecting samples back to Z=0.
@@ -112,8 +112,10 @@ void ground(Raster& r, const Scene& scene) {
             c = mix(c,0x040810,0.66 - edge*1.4);
             r.samples[y*pitch + x] = {c, -100};
             if (floor == floors) continue;
-            if (room) c = roomPaint(p.x,p.y,indoor.spaces[floor].hall);
-            else if (scene.appearance.floorPaint) c = scene.appearance.floorPaint(p.x,p.y);
+            if (room && scene.appearance.obstacleTexture) {
+                const auto& slab = map[floor];
+                c = scene.appearance.obstacleTexture(floor,2,p-slab.center,slab.half,roomFloor);
+            } else if (scene.appearance.floorPaint) c = scene.appearance.floorPaint(p.x,p.y);
             else c = 0xc1cfdc;
             for (std::size_t i = room ? indoor.firstBox : 1; i < map.size(); ++i) {
                 const Box& box = map[i];

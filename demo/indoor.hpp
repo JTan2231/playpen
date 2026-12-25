@@ -46,11 +46,12 @@ struct IndoorSource {
 struct Space {
     sim::Vec3 center, half;
     bool hall;
+    const char* name = "";
 };
 
 struct Door {
     std::size_t a, b;
-    int axis, sign; // From a to b, centered on both sides.
+    int axis, sign; // From a to b, centered on the side of a.
     double width, height;
 };
 
@@ -60,13 +61,15 @@ struct Wall {
 };
 
 struct IndoorLayout {
-    // Launch room, main hallway, far room, then the random branches.
+    // Launch room, main hallway, opposite room, then any branches.
     std::vector<Space> spaces;
     std::vector<Door> doors;
     std::vector<Wall> walls;
-    // Obstacles are one floor per space, then ceilings, walls and cartons.
+    // Obstacles are one floor per space, then ceilings, walls and contents.
     std::size_t firstBox = 0;
     std::uint32_t seed = 1; // Surface patterns for this layout.
+
+    void enclose(std::vector<sim::Box>& obstacles);
 
     std::size_t hallCount() const {
         return std::count_if(spaces.begin(),spaces.end(),[](const Space& s) { return s.hall; });

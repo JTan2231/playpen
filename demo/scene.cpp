@@ -52,8 +52,10 @@ void Scene::recordVisit() {
     for (std::size_t i = 0; i < indoor.spaces.size(); ++i) {
         const auto& s = indoor.spaces[i];
         const auto d = drone().position-s.center;
-        if (std::abs(d.x) < s.half.x-wallThickness && std::abs(d.y) < s.half.y-wallThickness)
+        if (std::abs(d.x) < s.half.x-wallThickness && std::abs(d.y) < s.half.y-wallThickness) {
+            currentSpace = i;
             visited[i] = true;
+        }
     }
 }
 

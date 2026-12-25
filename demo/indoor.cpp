@@ -64,15 +64,19 @@ void floorPlan(IndoorLayout& layout, const IndoorSource& source, std::mt19937& r
     }
 }
 
-void enclose(IndoorLayout& layout, std::vector<Box>& map) {
-    for (const auto& s : layout.spaces)
+} // namespace
+
+void IndoorLayout::enclose(std::vector<Box>& map) {
+    map.clear();
+    walls.clear();
+    for (const auto& s : spaces)
         map.push_back({{s.center.x,s.center.y,-0.12},{s.half.x,s.half.y,0.12},1.0});
     constexpr double t = wallThickness/2;
-    for (const auto& s : layout.spaces)
+    for (const auto& s : spaces)
         map.push_back({{s.center.x,s.center.y,2*s.half.z+t},{s.half.x,s.half.y,t}});
 
-    for (std::size_t i = 0; i < layout.spaces.size(); ++i) {
-        const auto& s = layout.spaces[i];
+    for (std::size_t i = 0; i < spaces.size(); ++i) {
+        const auto& s = spaces[i];
         for (int axis : {0,1}) for (int sign : {-1,1}) {
             const int across = 1-axis;
             auto segment = [&](double left, double right, double bottom) {
@@ -83,25 +87,34 @@ void enclose(IndoorLayout& layout, std::vector<Box>& map) {
                 h[across] = (right-left)/2;
                 h.z = s.half.z-bottom/2;
                 p.z = bottom+h.z;
-                layout.walls.push_back({map.size(),i,axis,sign});
+                walls.push_back({map.size(),i,axis,sign});
                 map.push_back({p,h});
             };
-            const double edge = s.half[across];
-            const auto door = std::find_if(layout.doors.begin(),layout.doors.end(),[&](const Door& d) {
-                return d.axis == axis && (d.sign == sign ? d.a : d.b) == i;
-            });
-            if (door == layout.doors.end()) {
-                segment(-edge,edge,0);
-            } else {
-                const double half = door->width/2;
-                segment(-edge,-half,0);
-                segment(half,edge,0);
-                segment(-half,half,door->height);
+            // A long hallway can serve several rooms on the same side.
+            // Both faces of each opening must share its world coordinate.
+            struct Opening { double left, right, height; };
+            std::vector<Opening> openings;
+            for (const auto& d : doors) {
+                if (d.axis != axis || (d.sign == sign ? d.a : d.b) != i) continue;
+                const double x = spaces[d.a].center[across] - s.center[across];
+                openings.push_back({x-d.width/2,x+d.width/2,d.height});
             }
+            std::sort(openings.begin(),openings.end(),[](Opening a, Opening b) { return a.left < b.left; });
+            const double edge = s.half[across];
+            double left = -edge;
+            for (const auto& opening : openings) {
+                if (left < opening.left) segment(left,opening.left,0);
+                left = opening.right;
+            }
+            if (left < edge) segment(left,edge,0);
+            for (const auto& opening : openings)
+                segment(opening.left,opening.right,opening.height);
         }
     }
-    layout.firstBox = map.size();
+    firstBox = map.size();
 }
+
+namespace {
 
 void furnish(const IndoorLayout& layout, std::vector<Box>& map, std::mt19937& rng) {
     auto random = [&](double lo, double hi) { return lo + (hi-lo)*rng()/(rng.max()+1.0); };
@@ -145,8 +158,7 @@ IndoorLayout makeIndoor(const IndoorSource& source, std::vector<sim::Box>& obsta
     IndoorLayout layout;
     layout.seed = source.seed;
     floorPlan(layout,source,rng);
-    obstacles.clear();
-    enclose(layout,obstacles);
+    layout.enclose(obstacles);
     furnish(layout,obstacles,rng);
     return layout;
 }

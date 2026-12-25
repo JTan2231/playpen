@@ -11,19 +11,26 @@ Setup setupFor(const Scenario* scenario, bool cameraOnly) {
         auto sensors = quadSensors;
         sensors.lens = quadCameraMount(room.cameraAngle);
         sensors.noise = room.noise;
-        auto build = [sensors, guided = room.guided](const CameraAppearance& appearance) {
+        MapSource map = room.map;
+        auto plan = survey;
+        if (room.apartment) {
+            map = apartmentMap;
+            plan.surfaces = apartmentSurfaces();
+            if (!room.guided) plan.trajectory = apartmentTour;
+        }
+        auto build = [sensors, plan, guided = room.guided](const CameraAppearance& appearance) {
             if (guided) return makeGuidedQuadcopter(sensors, appearance);
-            return makeQuadcopter(survey, sensors, appearance);
+            return makeQuadcopter(plan, sensors, appearance);
         };
-        Setup setup{room.map, {roomStart, build}, std::nullopt, *scenario};
+        Setup setup{map, {roomStart, build}, std::nullopt, *scenario};
         // A guided flight needs the host even when seeking to a camera frame.
         if (room.guided) {
-            setup.network = [wifi = room.wifi, sensors, gain = room.minGain] {
-                return RoomNetwork(wifi, sensors, survey, gain);
+            setup.network = [wifi = room.wifi, sensors, plan, gain = room.minGain] {
+                return RoomNetwork(wifi, sensors, plan, gain);
             };
         } else if (!cameraOnly) {
-            setup.network = [wifi = room.wifi, lens = sensors.lens] {
-                return RoomNetwork(wifi, lens, survey.surfaces);
+            setup.network = [wifi = room.wifi, lens = sensors.lens, surfaces = plan.surfaces] {
+                return RoomNetwork(wifi, lens, surfaces);
             };
         }
         return setup;

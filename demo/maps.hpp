@@ -25,5 +25,8 @@ constexpr std::uint32_t centerDash = 0xe2eaee, padMark = 0x08dfcd;
 constexpr double markRadius = 0.69;
 
 Map courseMap();
+constexpr std::uint32_t apartmentWood = 0xe6bb8b, apartmentRunner = 0x6ea9aa;
+Map apartmentMap();
+robots::SurfaceModel apartmentSurfaces();
 
 } // namespace demo

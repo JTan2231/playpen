@@ -103,10 +103,8 @@ struct RoomTexture {
 inline robots::CameraAppearance roomAppearance(std::uint32_t seed, const IndoorLayout& indoor) {
     // The texture remains valid after the source and layout have gone away.
     robots::CameraAppearance appearance;
-    appearance.obstacleTexture = [texture = RoomTexture{seed,indoor.spaces,indoor.firstBox}]
-        (std::size_t i, int axis, sim::Vec3 p, sim::Vec3 h, Color) {
-            return texture(i,axis,p,h,roomColors(i,texture.firstBox)[axis]);
-        };
+    appearance.obstacleColors = [first = indoor.firstBox](std::size_t i) { return roomColors(i,first); };
+    appearance.obstacleTexture = RoomTexture{seed,indoor.spaces,indoor.firstBox};
     return appearance;
 }
 
