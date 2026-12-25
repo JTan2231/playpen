@@ -31,6 +31,5 @@ struct ApartmentTrash {
 };
 
 Map apartmentMap(ApartmentTrash trash = {});
-robots::SurfaceModel apartmentSurfaces();
 
 } // namespace demo

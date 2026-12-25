@@ -8,7 +8,7 @@
 namespace robots {
 
 // Compare equal time windows of moving flight. Turning in place provides
-// floor visibility for navigation but too little parallax for reconstruction.
+// too little parallax for reconstruction.
 class SurveySearch {
 public:
     struct Gain {

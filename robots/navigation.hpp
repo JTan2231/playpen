@@ -1,26 +1,16 @@
 #pragma once
 
+#include "splat.hpp"
 #include "survey.hpp"
-#include "camera.hpp"
 #include <vector>
 
 namespace robots {
 
-// Known surface colors and a height bound for low obstacles. These are
-// recognition cues only, without any obstacle or wall positions.
-struct SurfaceModel {
-    std::vector<std::uint32_t> floor, low;
-    double maxHeight = 0;
-};
-
-// The host maps free space from the camera poses and RGB frames used for reconstruction.
+// A travel map derived from the estimated flight path and triangulated observations.
 class Navigation {
 public:
-    Navigation() = default;
-    explicit Navigation(const SurfaceModel& model, SurveyStart opening = SurveyStart::orbit)
-        : surfaces(model), knownCorridor(opening == SurveyStart::orbit) {}
-    void observe(sim::Vec3 origin, sim::Quat view, const RgbFrame& image);
-    bool empty() const { return cells.empty(); }
+    void track(sim::Vec3 position);
+    void observe(sim::Vec3 origin, const std::vector<SurfacePoint>& points);
     bool clear(sim::Vec3 a, sim::Vec3 b) const;
     struct Route {
         sim::Vec3 step, goal, direction;
@@ -29,9 +19,10 @@ public:
     std::vector<Route> routes(sim::Vec3 start) const;
 
 private:
-    enum Cell : unsigned char { unknown, open, occluded };
-    SurfaceModel surfaces;
-    bool knownCorridor = true;
+    struct Cell {
+        signed char score = 0;
+        signed char vote = 0; // One vote per keyframe, independent of pixel density.
+    };
     std::vector<Cell> cells;
     bool fits(int index) const;
     double frontier(int index, sim::Vec3& direction) const;

@@ -27,8 +27,6 @@ inline constexpr Room apartmentPreset = [] {
     room.apartment = true;
     room.guided = true;
     room.cameraAngle = 52; // See the floor through the end doorway.
-    // The tiled floors keep yielding matches long after the first pass.
-    room.minGain = 0.8;
     return room;
 }();
 

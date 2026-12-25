@@ -10,13 +10,6 @@
 
 namespace robots {
 
-struct Estimate {
-    Vec3 position, velocity{};
-    sim::Quat orientation{};
-    int tick = 0, frameTick = -1;
-    void update(const Sample<ImuReading>& sample);
-};
-
 // A painted line at a known radius from a segment (a point for a ring).
 struct Marking {
     std::uint32_t color;
@@ -53,19 +46,16 @@ struct Driver {
 struct Target { Vec3 position, velocity, acceleration; double yaw, yawRate; };
 struct Waypoint { double t; Vec3 p; double yaw; };
 Target transit(double t, const Waypoint& a, const Waypoint& z);
+Motors stabilize(const Estimate& state, const ImuReading& reading,
+                 const std::optional<Target>& target);
 
+// Only a scripted flight uses a known landing marker and trajectory.
 struct FlightPlan {
     Vec3 start;
     Marking pad;
     std::function<std::optional<Target>(double)> trajectory;
-    SurfaceModel surfaces{};
-    SurveyStart opening = SurveyStart::orbit;
 };
 
-// Room flights use the launch marker as their origin.
-constexpr Vec3 localStart{0, 0, Quadcopter::halfHeight};
-
-// The controller runs locally for scripted flights and on the host for surveys.
 struct Pilot {
     FlightPlan plan;
     Estimate state{plan.start};
@@ -73,6 +63,10 @@ struct Pilot {
     Motors fly(const Sample<ImuReading>& motion, const Sample<RgbFrame>* image,
                const CameraMount& lens, const std::optional<Target>& target);
 };
+
+// Survey coordinates are relative to the drone's launch point.
+constexpr Vec3 localStart{0, 0, Quadcopter::halfHeight};
+std::optional<Target> surveyFlight(double t);
 
 // The host inserts survey legs between the opening survey and descent.
 struct SurveyRoute {
@@ -87,13 +81,8 @@ struct SurveyRoute {
         return home.empty() ? orbitEnd + (passes-1)*passTicks : home.back().tick;
     }
     bool legDue(int tick) const { return !finished && tick >= boundary; }
-    bool planning(int tick) const {
-        // Use the entire panorama before choosing the first destination.
-        if (opening == SurveyStart::panorama && tick < orbitEnd) return false;
-        return !finished && tick > boundary - tickRate/2;
-    }
     void nextLeg(int tick, std::optional<Viewpoint> goal, const Navigation& map, int cameraPeriod);
-    std::optional<Target> target(int tick, const FlightPlan& plan) const;
+    std::optional<Target> target(int tick) const;
 
 private:
     int boundary = orbitEnd;

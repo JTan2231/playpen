@@ -16,9 +16,8 @@ constexpr sim::Vec3 roomStart{roomPad.x, roomPad.y, robots::Quadcopter::halfHeig
 inline const robots::DrivePlan laps{roverStart, {centerDash,{},bend,straight/2},
                                     course, startLine, 2*lap, robots::ticksAt(650)};
 std::optional<robots::Target> courseFlight(double t);
-std::optional<robots::Target> roomCircuit(double t);
 std::optional<robots::Target> apartmentTour(double t);
 inline const robots::FlightPlan flyCourse{quadStart, {padMark,pad,markRadius}, courseFlight};
-inline const robots::FlightPlan survey{robots::localStart, {padMark,{},markRadius}, roomCircuit, indoorSurfaces};
+inline const robots::FlightPlan survey{robots::localStart, {padMark,{},markRadius}, robots::surveyFlight};
 
 } // namespace demo

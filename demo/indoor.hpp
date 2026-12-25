@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../physics/body.hpp"
-#include "../robots/navigation.hpp"
+#include "../robots/survey.hpp"
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -9,7 +9,7 @@
 
 namespace demo {
 
-// Known floor paint for visual navigation.
+// Floor and carton finishes used by the simulator.
 constexpr std::uint32_t roomFloor = 0xc5d1d8, roomSeam = 0x92a5b3;
 constexpr std::uint32_t hallFloor = 0x92bdbd, hallSeam = 0x638c92;
 
@@ -21,14 +21,8 @@ constexpr std::array<std::uint32_t,3> cartonColors[] = {
     {0x577a76,0x74a59d,0x9cd2c4}
 };
 
-inline const robots::SurfaceModel indoorSurfaces = [] {
-    robots::SurfaceModel surfaces{{roomFloor, hallFloor, roomSeam, hallSeam}, {}, maxCartonHeight};
-    for (const auto& colors : cartonColors) surfaces.low.push_back(colors[2]);
-    return surfaces;
-}();
-
 // Placement of the launch marker in the simulator's world.
-constexpr sim::Vec3 roomPad{-robots::roomRadiusX, 0, 0};
+constexpr sim::Vec3 roomPad{-robots::orbitRadiusX, 0, 0};
 constexpr double wallThickness = 0.12;
 
 struct Map;

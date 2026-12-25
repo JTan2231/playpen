@@ -7,9 +7,9 @@ namespace robots {
 
 using namespace sim;
 
-bool Discovery::Surface::visible(Vec3 origin, Quat view) const {
-    if (sign*(origin[axis]-point[axis]) <= 0) return false;
-    const Vec3 p = view.inverseRotate(point-origin);
+static bool visible(SurfacePoint sample, Vec3 origin, Quat view) {
+    if (dot(sample.normal,origin-sample.point) <= 0) return false;
+    const Vec3 p = view.inverseRotate(sample.point-origin);
     constexpr double aspect = double(RgbFrame::height)/RgbFrame::width;
     return p.x > 0 && std::abs(p.y) <= p.x && std::abs(p.z) <= aspect*p.x;
 }
@@ -19,25 +19,26 @@ void Discovery::beginView(Vec3 origin, Quat view) {
     // nothing. Off-screen surfaces keep the gain from their own last look.
     looks.push_back({origin,view.rotate({1,0,0})});
     newSamples = 0;
-    recent.erase(std::remove_if(recent.begin(),recent.end(),[&](const Surface& s) {
-        return s.visible(origin,view);
+    recent.erase(std::remove_if(recent.begin(),recent.end(),[&](const SurfacePoint& s) {
+        return visible(s,origin,view);
     }),recent.end());
 }
 
-void Discovery::observe(Vec3 point, int axis, int sign) {
+void Discovery::observe(SurfacePoint sample) {
     // Quantize more coarsely than the final splats to tolerate small
     // triangulation errors. Opposite faces can occupy the same voxel.
     constexpr double spacing = 0.10;
+    const Vec3 point = sample.point;
     const std::array<int,4> key{int(std::lround(point.x/spacing)),int(std::lround(point.y/spacing)),
-                                int(std::lround(point.z/spacing)),2*axis + (sign > 0)};
+                                int(std::lround(point.z/spacing)),sample.face()};
     if (!seen.insert(key).second) return;
-    recent.push_back({point,axis,sign});
+    recent.push_back(sample);
     ++newSamples;
 }
 
 int Discovery::score(Vec3 origin, Quat view) const {
-    return std::count_if(recent.begin(),recent.end(),[&](const Surface& s) {
-        return s.visible(origin,view);
+    return std::count_if(recent.begin(),recent.end(),[&](const SurfacePoint& s) {
+        return visible(s,origin,view);
     });
 }
 
@@ -63,33 +64,25 @@ Viewpoint Discovery::nextView(Viewpoint start, const CameraMount& lens,
                                const Navigation& navigation) const {
     Viewpoint best = start;
     double highest = -1;
-    // For shallow mounts keep some distance from the ceiling for stereo.
-    const auto ray = Camera::ray(RgbFrame::width/2,RgbFrame::height/6);
-    const double climb = lens.rotation.rotate(ray).z > 0 ? 0.6 : 1.0;
 
     auto consider = [&](Vec3 p, const Navigation::Route* route) {
-        for (double height : {roomHeight,roomHeight+climb/2,roomHeight+climb}) {
-            p.z = height;
-            if (length(p-start.position) > maxStep || !navigation.clear(start.position,p)) continue;
-            // Descend before leaving the region with known headroom.
-            if (route && height > roomHeight &&
-                (start.position.z > roomHeight || length(p-route->goal) < 1.5)) continue;
-            for (double turn : {0.0,-maxTurn/2,maxTurn/2,-maxTurn,maxTurn}) {
-                const double yaw = start.yaw+turn;
-                const Quat body = Quat::axisAngle({0,0,1},yaw);
-                double value = utility(p+body.rotate(lens.offset),body*lens.rotation);
-                if (route) {
-                    // Look toward unseen space on approach. A sideways
-                    // move alone may leave the opening behind the camera.
-                    const auto along = length(route->goal-route->step) < 1.5
-                                     ? route->direction : normalized(route->step-start.position);
-                    const double facing = dot(along,body.rotate({1,0,0}));
-                    value = route->weight*(2 + 1.5*facing + 0.2*std::log1p(value));
-                }
-                if (value > highest) {
-                    best = {p,yaw};
-                    highest = value;
-                }
+        if (length(p-start.position) > maxStep || !navigation.clear(start.position,p)) return;
+        for (double turn : {0.0,-maxTurn/2,maxTurn/2,-maxTurn,maxTurn}) {
+            const double yaw = start.yaw+turn;
+            const Quat body = Quat::axisAngle({0,0,1},yaw);
+            double value = utility(p+body.rotate(lens.offset),body*lens.rotation);
+            if (route) {
+                // Keep the direction of travel in view for depth matching,
+                // turning towards the opening as we approach it.
+                auto along = normalized(route->step-start.position);
+                if (length(route->goal-route->step) < 1.5)
+                    along = normalized(along + 0.6*route->direction);
+                const double facing = dot(along,body.rotate({1,0,0}));
+                value = route->weight*(2 + 1.5*facing + 0.2*std::log1p(value));
+            }
+            if (value > highest) {
+                best = {p,yaw};
+                highest = value;
             }
         }
     };

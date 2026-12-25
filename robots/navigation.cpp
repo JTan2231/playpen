@@ -8,112 +8,110 @@ namespace {
 using sim::Vec3;
 
 constexpr double cell = 0.125;
-constexpr int margin = 5; // 0.625 m for the 0.52 m rotor footprint and tracking error.
+constexpr int margin = 5; // 0.625 m for rotor reach and tracking error.
 // The grid spans 96 metres in each direction from launch.
 constexpr double reach = 96;
-constexpr int extent = int(8/cell); // Limit floor projection at grazing angles.
-constexpr int nearby = int(2.5/cell);
-constexpr int radius = int(reach/cell)+extent+margin+2;
+constexpr int radius = int(reach/cell)+margin+2;
 constexpr int width = 2*radius+1, center = radius*width+radius;
+
+constexpr int confirmed = 2, limit = 4, flown = limit+1;
+
+bool inside(Vec3 p) {
+    return std::abs(p.x) <= reach && std::abs(p.y) <= reach && std::isfinite(p.z);
+}
 
 int index(Vec3 p) {
     return center + int(std::round(p.x/cell)) + int(std::round(p.y/cell))*width;
 }
 
 Vec3 position(int i) {
-    return {(i%width-radius)*cell,(i/width-radius)*cell,roomHeight};
+    return {(i%width-radius)*cell,(i/width-radius)*cell,surveyAltitude};
 }
 
 } // namespace
 
-void Navigation::observe(Vec3 origin, sim::Quat view, const RgbFrame& image) {
-    if (surfaces.floor.empty() && surfaces.low.empty()) return;
-    if (origin.z < roomHeight-0.2 || origin.z > surveyMax.z+0.2 ||
-        std::abs(origin.x) > reach || std::abs(origin.y) > reach) return;
-    const int root = index(origin);
-    const auto top = view.inverseRotate({0,0,surfaces.maxHeight});
-    const auto dx = view.inverseRotate({cell,0,0});
-    const auto dy = view.inverseRotate({0,cell,0});
-    Vec3 floor = position(root);
-    floor.z = 0;
-    const auto base = view.inverseRotate(floor-origin);
-    constexpr double focal = RgbFrame::width*0.5;
-    constexpr double aspect = double(RgbFrame::height)/RgbFrame::width;
+void Navigation::track(Vec3 p) {
+    if (!inside(p) || std::abs(p.z-surveyAltitude) > 0.15) return;
+    if (cells.empty()) cells.resize(width*width);
+    // Direct experience of the swept footprint survives bad depth estimates.
+    const int root = index(p);
+    for (int dy = -margin; dy <= margin; ++dy)
+        for (int dx = -margin; dx <= margin; ++dx)
+            cells[root+dy*width+dx].score = flown;
+}
 
-    auto sample = [&](Vec3 p) -> std::uint32_t {
-        if (p.x <= 0 || std::abs(p.y) >= p.x || std::abs(p.z) >= aspect*p.x) return 0;
-        const int u = int(focal - focal*p.y/p.x);
-        const int v = int(image.height*0.5 - focal*p.z/p.x);
-        if (u < 0 || v < 0 || u >= image.width || v >= image.height) return 0;
-        return image.pixel(u,v);
-    };
-    auto matches = [](const auto& colors, std::uint32_t pixel) {
-        return std::find(colors.begin(), colors.end(), pixel) != colors.end();
-    };
-    auto lowSurface = [&](std::uint32_t pixel) {
-        return matches(surfaces.floor,pixel) || matches(surfaces.low,pixel);
-    };
+void Navigation::observe(Vec3 origin, const std::vector<SurfacePoint>& points) {
+    if (!inside(origin) || points.empty()) return;
+    if (cells.empty()) cells.resize(width*width);
 
-    // Project each cell into the image at floor level and at the maximum
-    // obstacle height. A ray seeing floor at the first projection, or floor
-    // or a low surface at the second, reaches at least as far as the cell.
-    // A full-height wall would have blocked it. Unknown colors never clear a path.
-    for (int y = -extent; y <= extent; ++y) {
-        Vec3 p = base + y*dy - extent*dx;
-        for (int x = -extent; x <= extent; ++x, p += dx) {
-            const int i = root + y*width + x;
-            const Vec3 target = position(i);
-            if (std::abs(target.x) > reach || std::abs(target.y) > reach) continue;
-            const auto color = sample(p);
-            if (!matches(surfaces.floor,color) && !lowSurface(sample(p+top))) {
-                // Avoid repeatedly targeting nearby occlusions. A clearer
-                // view from another angle can still reveal a passage.
-                if (!cells.empty() && x*x+y*y <= nearby*nearby && cells[i] == unknown &&
-                    color != 0 && color != 0xffffff) cells[i] = occluded;
-                continue;
-            }
-            if (cells.empty()) {
-                cells.resize(width*width);
-                // Only the launch footprint is known clear for a panorama.
-                const int left = (knownCorridor ? int(surveyMin.x/cell) : 0)-margin;
-                const int right = (knownCorridor ? int(surveyMax.x/cell) : 0)+margin;
-                const int half = (knownCorridor ? int(surveyMax.y/cell) : 0)+margin;
-                for (int row = -half; row <= half; ++row)
-                    std::fill_n(&cells[center+row*width+left],right-left+1,open);
-            }
-            const Vec3 d = target-origin;
-            const int steps = 2*std::max(std::abs(x),std::abs(y));
-            cells[i] = open;
-            for (int j = 0; j < steps; ++j)
-                cells[index(origin + (double(j)/steps)*d)] = open;
+    // A low upward-facing surface allows flight over its measured position.
+    // Vertical faces below flight height give no evidence of headroom.
+    // Include views acquired during ascent to bootstrap a stationary panorama.
+    constexpr double clearance = 0.25;
+    std::vector<int> touched;
+    for (const auto& sample : points) {
+        const Vec3 p = sample.point;
+        if (!inside(p) || p.z > surveyAltitude+clearance) continue;
+        const bool obstacle = p.z >= surveyAltitude-clearance || std::abs(sample.normal.z) < 0.35;
+        if (!obstacle && sample.normal.z < 0.8) continue;
+        const int i = index(p);
+        auto& vote = cells[i].vote;
+        if (!vote) touched.push_back(i);
+        if (obstacle) vote = -1;
+        else if (!vote) vote = 1;
+    }
+
+    // Only clear rays ending on confirmed, upward-facing surfaces below
+    // the flight path. A poorly localized wall mustn't open a path through it.
+    const auto endpoints = touched.size();
+    for (std::size_t j = 0; j < endpoints; ++j) {
+        if (cells[touched[j]].vote < 0) continue;
+        Vec3 d = position(touched[j])-origin;
+        d.z = 0;
+        // Reserve some range for depth error, which grows with distance.
+        // Stay within one leg plus the vehicle's footprint.
+        const double range = length(d);
+        if (range == 0) continue;
+        d *= std::min(0.9,(maxStep+margin*cell)/range);
+        const int steps = int(std::ceil(2*std::max(std::abs(d.x),std::abs(d.y))/cell));
+        int previous = -1;
+        for (int k = 0; k < steps; ++k) {
+            const int i = index(origin + (double(k)/steps)*d);
+            if (i == previous) continue;
+            previous = i;
+            auto& vote = cells[i].vote;
+            if (!vote) touched.push_back(i);
+            if (vote >= 0 && vote < 3) ++vote;
         }
+    }
+    for (int i : touched) {
+        auto& c = cells[i];
+        // A single ray along a doorway edge cannot establish clearance.
+        if (c.score != flown && (c.vote < 0 || c.vote >= 3))
+            c.score = std::clamp(c.score+(c.vote < 0 ? -2 : 1),-limit,limit);
+        c.vote = 0;
     }
 }
 
 bool Navigation::fits(int i) const {
     for (int dy = -margin; dy <= margin; ++dy)
         for (int dx = -margin; dx <= margin; ++dx)
-            if (cells[i+dy*width+dx] != open) return false;
+            if (cells[i+dy*width+dx].score < confirmed) return false;
     return true;
 }
 
 bool Navigation::clear(Vec3 a, Vec3 b) const {
-    if (knownCorridor && inSurvey(a) && inSurvey(b)) return true;
     if (cells.empty()) return false;
     for (auto p : {a,b})
-        if (std::abs(p.x) > reach || std::abs(p.y) > reach ||
-            std::abs(p.z-roomHeight) > 1e-6) return false;
+        if (!inside(p) || std::abs(p.z-surveyAltitude) > 1e-6) return false;
     const int n = std::max(1,int(std::ceil(length(b-a)/(cell/2))));
     for (int i = 0; i <= n; ++i) {
         const auto p = a+(b-a)*(double(i)/n);
-        if (knownCorridor) {
-            if (!fits(index(p))) return false;
-            continue;
-        }
         // With only camera-derived clearance, round the footprint outwards
         // on both axes so diagonal shortcuts don't clip doorway corners.
-        const int left = int(std::floor(p.x/cell)), right = int(std::ceil(p.x/cell));
-        const int bottom = int(std::floor(p.y/cell)), top = int(std::ceil(p.y/cell));
+        constexpr double epsilon = 1e-9; // Ignore roundoff along a grid line.
+        const int left = int(std::floor(p.x/cell+epsilon)), right = int(std::ceil(p.x/cell-epsilon));
+        const int bottom = int(std::floor(p.y/cell+epsilon)), top = int(std::ceil(p.y/cell-epsilon));
         for (int y = bottom; y <= top; ++y)
             for (int x = left; x <= right; ++x)
                 if (!fits(center + y*width + x)) return false;
@@ -129,8 +127,8 @@ double Navigation::frontier(int i, Vec3& direction) const {
         const int across = std::abs(step) == 1 ? width : 1;
         int opening = 0;
         for (int j = -margin; j <= margin; ++j) {
-            const auto c = cells[i+(margin+1)*step+j*across];
-            opening = c == unknown ? opening+1 : 0;
+            const auto score = cells[i+(margin+1)*step+j*across].score;
+            opening = score >= 0 && score < confirmed ? opening+1 : 0;
             if (opening > best) {
                 best = opening;
                 direction = normalized(position(i+step)-position(i));
@@ -142,7 +140,7 @@ double Navigation::frontier(int i, Vec3& direction) const {
 }
 
 std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
-    if (cells.empty() || std::abs(start.x) > reach || std::abs(start.y) > reach) return {};
+    if (cells.empty() || !inside(start)) return {};
     const int root = index(start);
     if (!fits(root)) return {};
 
@@ -159,8 +157,14 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
         for (; head < end; ++head) {
             const int i = queue[head];
             Vec3 direction;
-            const auto opening = frontier(i,direction);
-            if (opening > 0) goals.push_back({i,opening/(2+distance),direction});
+            // A new viewpoint needs enough travel to generate parallax.
+            const auto opening = distance < 0.5 ? 0 : frontier(i,direction);
+            if (opening > 0) {
+                // Prefer a full baseline over creeping along the nearest
+                // unknown edge. Longer paths still pay for backtracking.
+                const double weight = opening*std::min(distance,maxStep)/(2+distance);
+                goals.push_back({i,cells[i].score == flown ? 0.25*weight : weight,direction});
+            }
             for (int j : {i-1,i+1,i-width,i+width}) {
                 if (parent[j] != -1) continue;
                 parent[j] = i;

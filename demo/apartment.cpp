@@ -40,8 +40,7 @@ constexpr Color walnut = 0x875134, wood = 0xd78746, ink = 0x253348, cream = 0xff
 constexpr Color sea = 0x318588, mint = 0x69bcad, gold = 0xffb341, blue = 0x5073a3;
 constexpr Color kraft = 0xc18b55, cardboard = 0xe2b47a, tape = 0xf6d796;
 constexpr Color charcoal = 0x29303f, slate = 0x465872, plastic = 0xc3d3e0;
-// Wall paint must stay distinct from the floor and furniture colors used for navigation.
-constexpr Color wallpaper = 0xf1e4ce, frame = 0x814e3a, paper = 0xfffdf5;
+constexpr Color frame = 0x814e3a, paper = 0xfffdf5;
 
 Color floorColor(std::size_t room, double x, double y) {
     if (room == hall) {
@@ -75,7 +74,15 @@ Color floorColor(std::size_t room, double x, double y) {
     return room == living ? padPaint(x,y,roomPad,c) : c;
 }
 
-Color calendar(double x, double y) {
+Color wallpaper(double x) {
+    // Wall segments start on a 25 cm grid, so stripes line up over doorways.
+    const double u = x/0.25;
+    const double d = std::abs(u-std::floor(u)-0.5);
+    if (d < 0.18) return 0xe5d5bd;
+    return d < 0.23 ? 0xfaf0df : 0xf1e4ce;
+}
+
+Color calendar(double x, double y, Color background) {
     constexpr Color red = 0xd84a3e, graphite = 0x34445a;
     // Sample the same 5x7 type as the HUD, centered on each label.
     auto printed = [](std::string_view label, double x, double y) {
@@ -85,7 +92,7 @@ Color calendar(double x, double y) {
         return col < 5 && (glyph(label[int(u)/6])[col] & (1 << int(v)));
     };
     if (y > 0.25 && std::abs(std::abs(x)-0.25) < 0.025) return graphite;
-    if (y > 0.32) return wallpaper;
+    if (y > 0.32) return background;
     if (y > 0.16) return printed("DEC",x/0.015,(0.24-y)/0.015) ? paper : red;
     if (std::abs(x) > 0.39 || y < -0.34) return graphite;
 
@@ -156,12 +163,13 @@ Color wallColor(const Wall& wall, const Space& room, int axis, Vec3 p, Vec3 h) {
             return std::hypot(x-0.44,y-0.24) < 0.19 ? 0xf99a38 : 0xffdfb7;
         }
     }
+    const double across = p[1-axis]+h[1-axis];
     // On the shared partition, measure rightward from the desk or bench.
     const bool desk = wall.space == living && wall.sign > 0;
     if (facingY && (desk || (wall.space == bedroom && wall.sign < 0))) {
         const double x = wall.sign*(p.x+room.center.x+(desk ? 2.55 : 4.15));
         if (desk && std::abs(x+0.84) < 0.4 && std::abs(z-1.78) < 0.35)
-            return calendar(x+0.84,z-1.78);
+            return calendar(x+0.84,z-1.78,wallpaper(across));
         const double size = desk ? 0.38 : 0.52;
         const double u = (x-(desk ? 0.71 : 0))/size, v = (z-1.94)/size;
         const double edge = std::min(1-std::abs(u),1.35-std::abs(v));
@@ -172,18 +180,14 @@ Color wallColor(const Wall& wall, const Space& room, int axis, Vec3 p, Vec3 h) {
         }
     }
     if (z < 0.16 || (z > 1.04 && z < 1.11)) return 0xfff7e7;
+    if (z >= 1.04) return wallpaper(across);
     if (wall.space == living || wall.space == bedroom) {
-        // Beaded panels below the rail and staggered diamonds above.
+        // Beaded panels below the rail.
         const double u = p[1-axis]/0.32;
-        if (z < 1.04) {
-            const double seam = u-std::round(u);
-            if (std::abs(seam) < 0.05) return seam < 0 ? 0x839f9b : 0xb9cfca;
-        } else {
-            const double v = (z-1.26)/0.28, x = u-0.5*std::round(v);
-            if (std::abs(x-std::round(x))+std::abs(v-std::round(v)) < 0.12) return 0xe3d1b6;
-        }
+        const double seam = u-std::round(u);
+        if (std::abs(seam) < 0.05) return seam < 0 ? 0x839f9b : 0xb9cfca;
     }
-    return z < 1.04 ? 0x9eb7b3 : wallpaper;
+    return 0x9eb7b3;
 }
 
 // Small surface details stay on a single collision shape, even for the keys.
@@ -432,12 +436,6 @@ struct Furniture {
 };
 
 } // namespace
-
-robots::SurfaceModel apartmentSurfaces() {
-    return {{apartmentWood,maple,plank,tile,stone,grout,apartmentRunner,border,rug,weave},
-            {walnut,wood,ink,cream,sea,mint,gold,blue,white,kraft,cardboard,tape,charcoal,slate,plastic},
-            maxCartonHeight};
-}
 
 Map apartmentMap(ApartmentTrash trash) {
     Map map;

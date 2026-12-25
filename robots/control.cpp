@@ -5,8 +5,6 @@ namespace robots {
 
 using namespace sim;
 
-constexpr Vec3 gravity{0,0,-9.81};
-
 Vec3 DrivePlan::tangent(double distance) const {
     return normalized(path(distance + 0.001) - path(distance));
 }
@@ -14,19 +12,6 @@ Vec3 DrivePlan::tangent(double distance) const {
 double DrivePlan::progress(double distance, Vec3 rear) const {
     const double s = distance + startLine;
     return std::max(0.0, distance + dot(rear - path(s), tangent(s)));
-}
-
-void Estimate::update(const Sample<ImuReading>& sample) {
-    if (sample.tick <= tick) return;
-    const double dt = double(sample.tick - tick) / tickRate;
-    tick = sample.tick;
-    const auto& measurement = sample.value;
-    // The IMU reports the angle traversed over this interval in body
-    // axes. Integrate that full rotation to avoid drift on long routes.
-    const auto rate = measurement.angularRate;
-    orientation = orientation * Quat::axisAngle(normalized(rate),length(rate)*dt);
-    velocity += (orientation.rotate(measurement.specificForce) + gravity) * dt;
-    position += velocity * dt;
 }
 
 // Project visible paint back onto the floor using only the estimated pose.
@@ -100,6 +85,31 @@ Target transit(double t, const Waypoint& a, const Waypoint& z) {
     return {a.p + f*step, df*step, ddf*step, a.yaw + f*(z.yaw - a.yaw), df*(z.yaw - a.yaw)};
 }
 
+std::optional<Target> surveyFlight(double t) {
+    constexpr double takeoff = 0.4, shutdown = 22.8;
+    if (t < takeoff || t >= shutdown) return std::nullopt;
+    constexpr Waypoint start{double(orbitStart)/tickRate, {0, 0, surveyAltitude}, 0};
+    constexpr Waypoint end{double(orbitEnd)/tickRate, start.p, 2*pi};
+    if (t <= start.t) return transit(t, {takeoff, localStart, 0}, start);
+    if (t >= end.t) return transit(t, end, {shutdown, {0, 0, 0.085}, 2*pi});
+
+    // Integrate a smooth ramp up to cruising angular speed. Mirror it at
+    // the end so the ellipse closes over the launch point at rest.
+    constexpr double ramp = 1.8, cruise = 2*pi / (end.t - start.t - ramp);
+    const double elapsed = std::min(t - start.t, end.t - t);
+    const double sign = t - start.t < end.t - t ? 1 : -1;
+    const double u = std::min(elapsed/ramp, 1.0);
+    const double w = cruise*u*u*(3-2*u);
+    const double alpha = sign*cruise*6*u*(1-u)/ramp;
+    const double angle = sign*cruise*(elapsed < ramp ? ramp*u*u*u*(1-0.5*u) : elapsed - ramp/2);
+    const double c = std::cos(angle), s = std::sin(angle);
+    const Vec3 radial{-orbitRadiusX*c, -orbitRadiusY*s, 0};
+    const Vec3 tangent{orbitRadiusX*s, -orbitRadiusY*c, 0};
+    // The orbit center is one X radius ahead of the launch point.
+    return Target{{orbitRadiusX + radial.x, radial.y, start.p.z}, w*tangent, alpha*tangent - w*w*radial,
+            std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
+}
+
 // Skip back to the earliest reachable stop. The preceding leg has
 // already been checked and flown, so it is always a valid way back.
 void SurveyRoute::planReturn(int tick, const Navigation& map, int cameraPeriod) {
@@ -111,12 +121,9 @@ void SurveyRoute::planReturn(int tick, const Navigation& map, int cameraPeriod) 
         std::size_t next = 0;
         while (next+1 < i && !map.clear(p,trail[next])) ++next;
 
-        // Outside the central lane, keep the survey speed and acceleration
-        // limits even on long shortcuts. Finish on a camera exposure tick.
+        // Keep the survey speed limit on long shortcuts and finish on a camera exposure.
         const double distance = length(trail[next]-p);
-        int span = std::max(legTicks,int(std::ceil(distance*legTicks/maxStep)));
-        if (!next) span = opening == SurveyStart::orbit && inSurvey(p)
-                        ? returnTicks : std::max(returnTicks,span);
+        const int span = std::max(next ? legTicks : returnTicks,int(std::ceil(distance*legTicks/maxStep)));
         const int arrival = home.back().tick + span;
         const int exposure = ((arrival+cameraPeriod-1)/cameraPeriod)*cameraPeriod;
         home.push_back({exposure,{trail[next],next ? from.yaw : 0}});
@@ -132,9 +139,6 @@ void SurveyRoute::nextLeg(int tick, std::optional<Viewpoint> goal, const Navigat
     from = to;
     if (goal) {
         Vec3 p = goal->position;
-        if (opening == SurveyStart::orbit && map.empty()) {
-            for (int i = 0; i < 3; ++i) p[i] = std::clamp(p[i],surveyMin[i],surveyMax[i]);
-        }
         const Vec3 step = p-from.position;
         const double distance = length(step);
         if (distance > maxStep) p = from.position + (maxStep/distance)*step;
@@ -154,15 +158,15 @@ void SurveyRoute::nextLeg(int tick, std::optional<Viewpoint> goal, const Navigat
     if (!trail.empty()) planReturn(tick,map,cameraPeriod);
 }
 
-std::optional<Target> SurveyRoute::target(int tick, const FlightPlan& plan) const {
+std::optional<Target> SurveyRoute::target(int tick) const {
     if (opening == SurveyStart::panorama && tick >= orbitStart && tick < orbitEnd) {
-        constexpr Vec3 hover{0,0,roomHeight};
+        constexpr Vec3 hover{0,0,surveyAltitude};
         return transit(double(tick-orbitStart)/tickRate, {0,hover,0},
                        {double(passTicks)/tickRate,hover,2*pi});
     }
-    if (tick < orbitEnd) return plan.trajectory(double(tick)/tickRate);
+    if (tick < orbitEnd) return surveyFlight(double(tick)/tickRate);
     if (tick >= descentTick())
-        return plan.trajectory(double(tick-descentTick()+orbitEnd)/tickRate);
+        return surveyFlight(double(tick-descentTick()+orbitEnd)/tickRate);
 
     Stop a{boundary-legTicks,from}, b{boundary,to};
     if (returnStart >= 0) {
@@ -180,16 +184,21 @@ Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>* ima
                   const CameraMount& lens, const std::optional<Target>& target) {
     state.update(reading);
     if (image) align(state,*image,lens,plan.pad);
+    return stabilize(state,reading.value,target);
+}
+
+Motors stabilize(const Estimate& state, const ImuReading& reading,
+                 const std::optional<Target>& target) {
     if (!target) return {};
     const auto& aim = *target;
     const Vec3 demand = aim.acceleration + 4.0*(aim.position - state.position)
-                        + 3.1*(aim.velocity - state.velocity) - gravity;
+                        + 3.1*(aim.velocity - state.velocity) - Estimate::gravity;
 
     // Tilt the thrust axis to control horizontal acceleration. Differential
     // thrust controls roll/pitch and counter-rotating pairs control yaw.
     const Quat q = state.orientation;
     const Vec3 local = q.inverseRotate(demand);
-    const Vec3 rate = reading.value.angularRate;
+    const Vec3 rate = reading.angularRate;
     const Vec3 front = q.rotate({1,0,0});
     const double headingError = std::remainder(aim.yaw - std::atan2(front.y, front.x), 2*pi);
     Vec3 moment = 6.5*cross({0,0,1}, normalized(local)) - 1.06*rate;

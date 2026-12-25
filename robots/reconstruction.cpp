@@ -1,8 +1,7 @@
 #include "reconstruction.hpp"
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <unordered_map>
+#include <random>
 
 namespace robots {
 namespace {
@@ -32,35 +31,38 @@ struct Edge {
     Color outside;
 };
 
-// The scene has axis-aligned planar surfaces. Each possible match of
-// a boundary point votes for one plane per axis. Parameterize each plane
-// by the inverse depth where it crosses the region's central ray.
-struct PlaneVotes {
-    static constexpr int bins = 400;
-    static constexpr double scale = 200;
-    struct Vote { double sum = 0; int weight = 0; };
-    Vote histogram[3][bins]{};
-    Vec3 center;
+struct Depth {
+    double inverse, precision;
+    int weight;
+};
 
-    void vote(Vec3 ray, double inverseDepth, int weight) {
-        for (int axis = 0; axis < 3; ++axis) {
-            if (std::abs(ray[axis]) < 0.12) continue;
-            const double d = inverseDepth * center[axis]/ray[axis];
-            if (!(d >= 0.07 && d < bins/scale)) continue;
-            auto& bin = histogram[axis][int(d*scale)];
-            bin.sum += weight*d;
-            bin.weight += weight;
-        }
-    }
+// In another exposure the homogeneous projection of a reference ray
+// at inverse depth d is a + d*b. The translation comes from the IMU.
+struct Support {
+    const RgbFrame& image;
+    Quat rotation;
+    Vec3 b;
 
-    // Search on the epipolar line in a second image. For a point at
-    // depth z its homogeneous projection is a + b/z. Only transitions
-    // into or out of this patch's color can correspond to the edge.
-    void match(Vec3 ray, Color color, Color outside, const RgbFrame& image, Vec3 a, Vec3 b) {
-        // Walk by one pixel on the longer axis of the line segment.
-        // Solve for inverse depth only at color changes.
-        const Vec3 far = a + 0.06*b;
-        const Vec3 near = a + (bins/scale)*b;
+    Support(const RgbFrame& image, Quat rotation, Vec3 translation)
+        : image(image), rotation(rotation), b(project(rotation.inverseRotate(translation))) {}
+
+    // Walk the visible part of the epipolar line. Retain all plausible
+    // correspondences, since the same pair of colors can occur many times.
+    void match(Vec3 ray, Color color, Color outside, std::vector<Depth>& depths) const {
+        depths.clear();
+        const Vec3 a = project(rotation.inverseRotate(ray));
+        double lo = 0, hi = 10; // 10 cm near clip, no far plane.
+        auto clip = [&](double p, double q) {
+            if (q > 0) lo = std::max(lo,-p/q);
+            else if (q < 0) hi = std::min(hi,-p/q);
+            else if (p < 0) hi = -1;
+        };
+        clip(a.y,b.y);
+        clip(w*a.x-a.y,w*b.x-b.y);
+        clip(a.z,b.z);
+        clip(h*a.x-a.z,h*b.x-b.z);
+        if (lo >= hi) return;
+        const Vec3 far = a + lo*b, near = a + hi*b;
         if (far.x <= 0 || near.x <= 0) return;
         const Vec3 start = far/far.x, span = near/near.x - start;
         const int k = std::abs(span.y) > std::abs(span.z) ? 1 : 2;
@@ -71,86 +73,109 @@ struct PlaneVotes {
         bool valid = false;
         Vec3 p = start;
         for (int i = 0; i <= pixels; ++i, p += step) {
-            if (p.y < 0 || p.z < 0 || p.y >= w || p.z >= h) {
-                if (valid || (p.y < 0 && step.y <= 0) || (p.y >= w && step.y >= 0)
-                          || (p.z < 0 && step.z <= 0) || (p.z >= h && step.z >= 0)) break;
-                continue;
-            }
+            if (p.y < 0 || p.z < 0 || p.y >= w || p.z >= h) continue;
             const Color c = image.pixel(int(p.y),int(p.z));
             if (valid && c != last && (c == color || last == color)) {
-                // The transition lies on the shared pixel boundary.
                 const double u = std::round(p[k] - step[k]*0.5);
                 const double d = (a[k]-u*a.x)/(u*b.x-b[k]);
-                vote(ray,d,c == outside || last == outside ? 2 : 1);
+                // Pixels of disparity per unit inverse depth. Discard
+                // matches indistinguishable from rotation alone.
+                const double precision = std::abs(b[k]-u*b.x)/(a.x+d*b.x);
+                if (d > 0 && d <= hi && std::isfinite(precision) && d*precision >= 2)
+                    depths.push_back({d,precision,c == outside || last == outside ? 2 : 1});
             }
             last = c;
             valid = true;
         }
     }
 
-    // Pool a small neighborhood to allow about a pixel of disparity error.
-    bool best(int& axis, double& offset, int threshold) const {
-        int score = 0;
-        for (int i = 0; i < 3; ++i) {
-            if (std::abs(center[i]) < 0.15) continue;
-            Vote window;
-            for (int j = 0; j < bins; ++j) {
-                window.weight += histogram[i][j].weight;
-                window.sum += histogram[i][j].sum;
-                if (j >= 5) {
-                    window.weight -= histogram[i][j-5].weight;
-                    window.sum -= histogram[i][j-5].sum;
-                }
-                if (window.weight > score) {
-                    score = window.weight;
-                    axis = i;
-                    offset = center[i]*score/window.sum;
-                }
-            }
-        }
-        return score >= threshold;
+    bool sees(Vec3 ray, double inverse, Color color) const {
+        const Vec3 p = project(rotation.inverseRotate(ray)) + inverse*b;
+        if (p.x <= 0) return false;
+        const double u = p.y/p.x, v = p.z/p.x;
+        return u >= 0 && u < w && v >= 0 && v < h && image.pixel(int(u),int(v)) == color;
     }
 };
 
-// Reject chance matches by looking for the same surface in other frames.
-// For each observed color, find the densest 6 cm band on any axis, keep
-// its median and repeat for other well-supported planes of the same color.
-using Levels = std::array<std::vector<double>,3>;
+struct Match {
+    Vec3 ray;
+    double inverse, precision;
+    int weight;
+};
 
-Levels consensus(Levels& samples) {
-    for (auto& a : samples) std::sort(a.begin(),a.end());
-    Levels result;
-    std::size_t minimum = 3;
-    for (;;) {
-        int axis = 0;
-        std::size_t best = 0, count = 0;
-        for (int i = 0; i < 3; ++i) {
-            const auto& a = samples[i];
-            for (std::size_t j = 0, k = 0; j < a.size(); ++j) {
-                while (k < a.size() && a[k]-a[j] < 0.06) ++k;
-                if (k-j > count) {
-                    axis = i;
-                    best = j;
-                    count = k-j;
-                }
-            }
-        }
-        if (count < minimum) return result;
-        minimum = std::max(minimum,(count+4)/5); // At least 20% of the strongest peak.
-        auto& a = samples[axis];
-        const double level = a[best+count/2];
-        result[axis].push_back(level);
-        // Distant surfaces have larger triangulation errors. Suppress
-        // nearby secondary peaks to avoid several layers on the same wall.
-        a.erase(std::lower_bound(a.begin(),a.end(),level-0.13),
-                std::upper_bound(a.begin(),a.end(),level+0.13));
+// Merge the two ordered lists of candidate depths for a single edge.
+// Both support views must place the edge within a pixel or so.
+void triangulate(Vec3 ray, const std::vector<Depth>& left, const std::vector<Depth>& right,
+                 std::vector<Match>& matches) {
+    std::size_t i = 0, j = 0;
+    while (i < left.size() && j < right.size()) {
+        const auto& a = left[i];
+        const auto& b = right[j];
+        const double error = a.inverse-b.inverse;
+        if (std::abs(error) <= 1.5*(1/a.precision+1/b.precision)) {
+            const double sum = a.precision+b.precision;
+            const double d = (a.inverse*a.precision+b.inverse*b.precision)/sum;
+            matches.push_back({ray,d,0.5*sum,a.weight+b.weight});
+            ++i;
+            ++j;
+        } else if (error < 0) ++i;
+        else ++j;
     }
+}
+
+// A local plane has inverse depth dot(q,ray). Solve three constraints
+// without choosing a preferred normal or a known surface elevation.
+Vec3 solve(Vec3 a, Vec3 b, Vec3 c, Vec3 rhs) {
+    const Vec3 bc = cross(b,c);
+    const double det = dot(a,bc);
+    if (std::abs(det) < 1e-12) return {};
+    return (rhs.x*bc + rhs.y*cross(c,a) + rhs.z*cross(a,b))/det;
+}
+
+Vec3 fit(const std::vector<Match>& matches, int minimum) {
+    if (int(matches.size()) < minimum) return {};
+    // RANSAC over triples of triangulated boundary points. Score in
+    // pixels so a distant feature needn't meet a near feature's depth error.
+    std::minstd_rand rng;
+    auto pick = [&]() -> const Match& { return matches[rng()%matches.size()]; };
+    Vec3 q;
+    double best = 0;
+    for (int trial = 0; trial < 80; ++trial) {
+        const auto& a = pick();
+        const auto& b = pick();
+        const auto& c = pick();
+        const Vec3 plane = solve(a.ray,b.ray,c.ray,{a.inverse,b.inverse,c.inverse});
+        double score = 0;
+        for (const auto& m : matches) {
+            const double error = std::abs(dot(plane,m.ray)-m.inverse)*m.precision;
+            if (error < 1.5) score += m.weight*(1-error*error/2.25);
+        }
+        if (score > best) {
+            best = score;
+            q = plane;
+        }
+    }
+    // Refit the winning consensus by weighted least squares.
+    for (int pass = 0; pass < 2; ++pass) {
+        Vec3 rows[3], rhs;
+        int count = 0;
+        for (const auto& m : matches) {
+            if (std::abs(dot(q,m.ray)-m.inverse)*m.precision > 1.5) continue;
+            const Vec3 r = m.weight*m.precision*m.precision*m.ray;
+            for (int k = 0; k < 3; ++k) rows[k] += r[k]*m.ray;
+            rhs += m.inverse*r;
+            ++count;
+        }
+        if (count < minimum) return {};
+        q = solve(rows[0],rows[1],rows[2],rhs);
+    }
+    return q;
 }
 
 } // namespace
 
-std::optional<int> RoomScan::read(const Sample<ImuReading>& motion,
-                                  const Sample<RgbFrame>* image) {
+std::optional<RoomScan::Keyframe> RoomScan::read(const Sample<ImuReading>& motion,
+                                                const Sample<RgbFrame>* image) {
     pose.update(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
     const auto& frame = *image;
@@ -158,30 +183,33 @@ std::optional<int> RoomScan::read(const Sample<ImuReading>& motion,
     pose.frameTick = frame.tick;
     ++frameCount;
     const Vec3 origin = pose.position + pose.orientation.rotate(lens.offset);
-    navigation.observe(origin,pose.orientation*lens.rotation,frame.value);
     // Wait for parallax. Use two supporting views on opposite sides
     // of the reference frame without storing a flight's worth of RGB.
     if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;
     views.push_back({origin, pose.orientation*lens.rotation, frame.tick, frame.value});
     if (views.size() < 5) return std::nullopt;
-    const int tick = views[2].tick;
-    const bool usable = reconstruct();
+    auto result = reconstruct();
     views.pop_front();
-    if (usable) return tick;
-    return std::nullopt;
+    return result;
 }
 
-bool RoomScan::reconstruct() {
+RoomScan::Keyframe RoomScan::reconstruct() {
     const auto& ref = views[2];
     const auto& image = ref.image;
     const Rays ray(ref.rotation);
-    const auto first = patches.size();
+    const auto support = [&](const Exposure& view) {
+        return Support(view.image,view.rotation,ref.origin-view.origin);
+    };
+    const Support left = support(views.front()), right = support(views.back());
+    Keyframe result{ref.tick,ref.origin,ref.rotation,{}};
 
-    // Flood fill constant-color regions. Fitting their boundaries together
-    // lets even the untextured interiors contribute observations.
+    // Group neighboring equal pixels in this exposure only. A fitted
+    // boundary lets untextured interiors contribute depth observations.
     std::vector<unsigned char> seen(w*h);
     std::vector<int> region;
     std::vector<Edge> edges;
+    std::vector<Depth> before, after;
+    std::vector<Match> matches;
     for (int start = 0; start < w*h; ++start) {
         if (seen[start]) continue;
         const Color color = image.pixel(start%w,start/w);
@@ -207,100 +235,52 @@ bool RoomScan::reconstruct() {
         }
         if (region.size() < 48 || edges.size() < 12) continue;
 
-        PlaneVotes planes;
+        matches.clear();
         const int count = std::min<int>(32,edges.size());
         for (int i = 0; i < count; ++i) {
             const Edge& edge = edges[i*edges.size()/count];
-            planes.center += ray(edge.x,edge.y)/count;
+            const Vec3 r = ray(edge.x,edge.y);
+            left.match(r,color,edge.outside,before);
+            if (before.empty()) continue;
+            right.match(r,color,edge.outside,after);
+            triangulate(r,before,after,matches);
         }
-        for (const auto* view : {&views.front(), &views.back()}) {
-            const Vec3 b = project(view->rotation.inverseRotate(ref.origin-view->origin));
-            for (int i = 0; i < count; ++i) {
-                const Edge& edge = edges[i*edges.size()/count];
-                const Vec3 r = ray(edge.x,edge.y);
-                const Vec3 a = project(view->rotation.inverseRotate(r));
-                planes.match(r,color,edge.outside,view->image,a,b);
-            }
-        }
-        int axis = 0;
-        double offset = 0;
-        if (!planes.best(axis,offset,count)) continue;
-        patches.push_back({ref.origin,ref.rotation,ref.tick,axis,
-                           ref.origin[axis]+offset,color,{}});
-        for (int i : region)
-            if ((i%w)%2 == 0 && (i/w)%2 == 0) patches.back().pixels.push_back(i);
-    }
-
-    // Fuse each keyframe once for the live preview, using the same
-    // coarser samples and current plane consensus as discovery.
-    survey.beginView(ref.origin,ref.rotation);
-    bool usable = false;
-    sampleSurfaces(first,4,[&](const Patch& patch, Vec3 point, int sign, double footprint) {
-        usable = true;
-        survey.observe(point,patch.axis,sign);
-        live.observe(patch,point,sign,footprint);
-    });
-    return usable;
-}
-
-int RoomScan::viewScore() const {
-    return survey.score(pose.position + pose.orientation.rotate(lens.offset),
-                        pose.orientation*lens.rotation);
-}
-
-Viewpoint RoomScan::nextView(std::optional<Viewpoint> start) const {
-    const Vec3 front = pose.orientation.rotate({1,0,0});
-    return survey.nextView(start.value_or(Viewpoint{pose.position,std::atan2(front.y,front.x)}),
-                           lens,navigation);
-}
-
-// Use the same plane support test for online discovery and the final model.
-template<class F>
-void RoomScan::sampleSurfaces(std::size_t first, int stride, F emit) const {
-    if (first == patches.size()) return;
-    std::unordered_map<Color,Levels> groups;
-    for (const auto& patch : patches)
-        groups[patch.color][patch.axis].push_back(patch.level);
-    for (auto& group : groups) group.second = consensus(group.second);
-
-    for (auto i = first; i < patches.size(); ++i) {
-        const auto& patch = patches[i];
-        const int axis = patch.axis;
-        const auto& levels = groups.at(patch.color)[axis];
-        auto error = [&](double level) { return std::abs(level-patch.level); };
-        const auto nearest = std::min_element(levels.begin(),levels.end(),
-            [&](double a, double b) { return error(a) < error(b); });
-        if (nearest == levels.end() || error(*nearest) > 0.09) continue;
-        const double offset = *nearest-patch.origin[axis];
-        const Rays ray(patch.rotation);
-        for (int index : patch.pixels) {
+        const Vec3 plane = fit(matches,std::max(6,count/4));
+        const Vec3 normal = -normalized(plane);
+        if (dot(normal,normal) == 0) continue;
+        for (int index : region) {
             const int x = index%w, y = index/w;
-            if (x%stride || y%stride) continue;
+            if (x%2 || y%2) continue;
             const Vec3 r = ray(x,y);
-            if (std::abs(r[axis]) < 0.12) continue;
-            const double distance = offset/r[axis];
-            if (distance < 0.4 || distance > 14) continue;
-            const Vec3 point = patch.origin + distance*r;
-            // Project the area of one sample onto its plane.
-            const double step = stride*distance/focal;
-            emit(patch,point,offset > 0 ? -1 : 1,step*step/std::abs(r[axis]));
+            const double d = dot(plane,r), incidence = -dot(normal,r);
+            if (!(d > 0 && incidence >= 0.1)) continue;
+            if (!left.sees(r,d,color) || !right.sees(r,d,color)) continue;
+            const SurfacePoint sample{ref.origin + r/d,normal};
+            const double step = 2/(focal*d);
+            const double area = step*step/incidence;
+            model.observe(ref.tick,sample,color,area);
+            if (x%4 || y%4) continue;
+            if (live.observe(ref.tick,sample,color,4*area)) result.points.push_back(sample);
         }
     }
+    return result;
 }
 
-void RoomScan::Fusion::observe(const Patch& patch, Vec3 point, int sign, double footprint) {
-    // Merge observations by position and orientation. Repeated
-    // pixels in one exposure count as only one independent vote.
-    std::uint64_t key = 2*patch.axis + (sign < 0);
+bool RoomScan::Fusion::observe(int tick, SurfacePoint sample, Color color, double footprint) {
+    // Each exposure gets at most one vote in a voxel, even when
+    // many adjacent pixels fall into it.
+    std::uint64_t key = sample.face();
     for (int j = 0; j < 3; ++j)
-        key = (key << 16) | std::uint16_t(std::lround(point[j]/spacing));
+        key = (key << 16) | std::uint16_t(std::lround(sample.point[j]/spacing));
     auto& cell = cells[key];
-    if (cell.tick == patch.tick) return;
-    lastTick = cell.tick = patch.tick;
-    cell.normal[patch.axis] = sign;
-    cell.sum += point;
+    if (cell.tick == tick) return false;
+    lastTick = cell.tick = tick;
+    cell.normal += sample.normal;
+    cell.sum += sample.point;
     cell.footprint += footprint;
-    cell.color = mix(cell.color,patch.color,1.0/++cell.views);
+    cell.color = mix(cell.color,color,1.0/++cell.views);
+    // Keep isolated depth guesses out of discovery and navigation.
+    return cell.views >= 2;
 }
 
 std::vector<Gaussian> RoomScan::Fusion::splats() const {
@@ -312,18 +292,9 @@ std::vector<Gaussian> RoomScan::Fusion::splats() const {
         const double size = std::sqrt(c.footprint/c.views);
         const double sigma = std::clamp(0.7*size,0.82*spacing,1.5*spacing);
         const double opacity = std::min(0.95,0.5+0.1*c.views);
-        result.push_back({c.sum/c.views,c.normal,sigma,c.color,opacity});
+        result.push_back({c.sum/c.views,normalized(c.normal),sigma,c.color,opacity});
     }
     return result;
-}
-
-std::vector<Gaussian> RoomScan::splats() const {
-    // Revisit all patches at full density with the final plane consensus.
-    Fusion model(spacing);
-    sampleSurfaces(0,2,[&](const Patch& patch, Vec3 point, int sign, double footprint) {
-        model.observe(patch,point,sign,footprint);
-    });
-    return model.splats();
 }
 
 } // namespace robots

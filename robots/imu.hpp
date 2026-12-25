@@ -1,6 +1,7 @@
 #pragma once
 
 #include "streams.hpp"
+#include "timing.hpp"
 
 namespace robots {
 
@@ -8,6 +9,25 @@ namespace robots {
 struct ImuReading {
     sim::Vec3 specificForce; // m/s^2, +9.81 on Z when upright at rest
     sim::Vec3 angularRate;   // rad/s
+};
+
+// Dead reckoning in a local frame, initially stationary and level.
+struct Estimate {
+    static constexpr sim::Vec3 gravity{0,0,-9.81};
+    sim::Vec3 position, velocity{};
+    sim::Quat orientation{};
+    int tick = 0, frameTick = -1;
+
+    void update(const Sample<ImuReading>& sample) {
+        if (sample.tick <= tick) return;
+        const double dt = double(sample.tick - tick) / tickRate;
+        tick = sample.tick;
+        // Integrate the full rotation over the measurement interval in body axes.
+        const auto rate = sample.value.angularRate;
+        orientation = orientation * sim::Quat::axisAngle(normalized(rate),length(rate)*dt);
+        velocity += (orientation.rotate(sample.value.specificForce) + gravity) * dt;
+        position += velocity * dt;
+    }
 };
 
 class Imu {

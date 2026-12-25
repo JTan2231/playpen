@@ -12,26 +12,24 @@ Setup setupFor(const Scenario* scenario, bool cameraOnly) {
         sensors.lens = quadCameraMount(room.cameraAngle);
         sensors.noise = room.noise;
         MapSource map = room.map;
-        auto plan = survey;
-        if (room.apartment) {
-            map = [trash = room.trash] { return apartmentMap(trash); };
-            plan.surfaces = apartmentSurfaces();
-            if (room.guided) plan.opening = SurveyStart::panorama;
-            else plan.trajectory = apartmentTour;
-        }
-        auto build = [sensors, plan, guided = room.guided](const CameraAppearance& appearance) {
+        if (room.apartment) map = [trash = room.trash] { return apartmentMap(trash); };
+        auto build = [sensors, guided = room.guided, tour = room.apartment](const CameraAppearance& appearance) {
             if (guided) return makeGuidedQuadcopter(sensors, appearance);
+            auto plan = survey;
+            if (tour) plan.trajectory = apartmentTour;
             return makeQuadcopter(plan, sensors, appearance);
         };
         Setup setup{map, {roomStart, build}, std::nullopt, *scenario};
         // A guided flight needs the host even when seeking to a camera frame.
         if (room.guided) {
-            setup.network = [wifi = room.wifi, sensors, plan, gain = room.minGain] {
-                return RoomNetwork(wifi, sensors, plan, gain);
+            const auto opening = room.apartment ? SurveyStart::panorama : SurveyStart::orbit;
+            setup.network = [wifi = room.wifi, lens = sensors.lens, opening, gain = room.minGain,
+                             cameraPeriod = sensors.cameraPeriod, imuPeriod = sensors.imuPeriod] {
+                return RoomNetwork(wifi, ScanNode(lens,opening,gain,cameraPeriod), imuPeriod);
             };
         } else if (!cameraOnly) {
-            setup.network = [wifi = room.wifi, lens = sensors.lens, surfaces = plan.surfaces] {
-                return RoomNetwork(wifi, lens, surfaces);
+            setup.network = [wifi = room.wifi, lens = sensors.lens] {
+                return RoomNetwork(wifi, ScanNode(lens));
             };
         }
         return setup;

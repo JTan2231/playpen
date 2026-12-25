@@ -1,9 +1,10 @@
 #pragma once
 
 #include "../network/wifi.hpp"
+#include "control.hpp"
+#include "discovery.hpp"
 #include "reconstruction.hpp"
 #include "search.hpp"
-#include "sensors.hpp"
 #include <optional>
 
 namespace robots {
@@ -32,14 +33,15 @@ struct QuadPacket {
 // constructor reconstructs the room without controlling the aircraft.
 class ScanNode {
 public:
-    explicit ScanNode(CameraMount lens, const SurfaceModel& surfaces = {});
-    ScanNode(const SensorConfig& sensors, FlightPlan plan, double minGain = defaultMinGain);
+    explicit ScanNode(CameraMount lens);
+    ScanNode(CameraMount lens, SurveyStart opening, double minGain = defaultMinGain,
+             int cameraPeriod = framePeriod);
     std::optional<Sample<Motors>> receive(const QuadPacket& packet);
-    bool guided() const { return pilot.has_value(); }
+    bool guided() const { return navigation.has_value(); }
     const SurveyRoute& route() const { return survey; }
     int frames() const { return scan.frames(); }
     int score() const { return currentScore; }
-    const Discovery& discovery() const { return scan.discovery(); }
+    const Discovery& discovery() const { return history; }
     const SurveySearch& progress() const { return search; }
     int previewTick() const { return scan.previewTick(); }
     std::vector<Gaussian> preview() const { return scan.preview(); }
@@ -49,9 +51,9 @@ private:
     RoomScan scan;
     CameraMount lens;
     int cameraPeriod = framePeriod;
-    std::optional<Pilot> pilot;
+    Discovery history;
+    std::optional<Navigation> navigation;
     SurveyRoute survey;
-    std::optional<Viewpoint> next;
     SurveySearch search;
     int currentScore = 0, lastMotion = -1;
 };
@@ -60,10 +62,8 @@ private:
 // Ticks are capture timestamps, independent of transport time.
 class RoomNetwork {
 public:
-    RoomNetwork(WifiSettings wifi, CameraMount lens, const SurfaceModel& surfaces = {});
-    RoomNetwork(WifiSettings wifi, const SensorConfig& sensors, FlightPlan plan,
-                double minGain = defaultMinGain);
-    void step(int tick, const Streams& sensors);
+    RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod = 1);
+    void step(int tick, const Sample<ImuReading>& motionSample, const Sample<RgbFrame>& frame);
     const ScanNode& host() const { return receiver; }
     const std::optional<Sample<Motors>>& command() const { return latest; }
     const NetworkStats& stats() const { return counts; }
@@ -76,7 +76,6 @@ private:
     NetworkStats counts;
     int lastTick = -1, imuPeriod = 1;
 
-    RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod);
     void reply(const Sample<Motors>& command);
 };
 

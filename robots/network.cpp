@@ -6,12 +6,11 @@
 
 namespace robots {
 
-ScanNode::ScanNode(CameraMount lens, const SurfaceModel& surfaces)
-    : scan(lens,surfaces), lens(lens) {}
+ScanNode::ScanNode(CameraMount lens) : scan(lens), lens(lens) {}
 
-ScanNode::ScanNode(const SensorConfig& sensors, FlightPlan plan, double minGain)
-    : scan(sensors.lens,plan.surfaces,plan.opening), lens(sensors.lens), cameraPeriod(sensors.cameraPeriod),
-      pilot(Pilot{std::move(plan)}), survey(pilot->plan.opening), search(minGain,pilot->plan.opening) {}
+ScanNode::ScanNode(CameraMount lens, SurveyStart opening, double minGain, int cameraPeriod)
+    : scan(lens), lens(lens), cameraPeriod(cameraPeriod), navigation(std::in_place),
+      survey(opening), search(minGain,opening) {}
 
 std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
@@ -20,26 +19,36 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     lastMotion = tick;
 
     const auto* image = packet.image ? &*packet.image : nullptr;
-    const auto keyframe = scan.read(*packet.motion,image);
-    if (image) currentScore = scan.viewScore();
+    auto keyframe = scan.read(*packet.motion,image);
+    // Only the controller measures altitude from the base of the drone.
+    auto state = scan.estimate();
+    state.position += localStart;
+    if (keyframe) {
+        keyframe->origin += localStart;
+        history.beginView(keyframe->origin,keyframe->rotation);
+        for (auto& sample : keyframe->points) {
+            sample.point += localStart;
+            history.observe(sample);
+        }
+        if (navigation) navigation->observe(keyframe->origin,keyframe->points);
+    }
+    if (image) currentScore = history.score(state.position + state.orientation.rotate(lens.offset),
+                                           state.orientation*lens.rotation);
     // Wait for both streams before starting control. Between exposures
     // each fresh IMU reading still needs a new stabilizing command.
-    if (!pilot || !scan.frames()) return std::nullopt;
+    if (!navigation || !scan.frames()) return std::nullopt;
 
-    if (keyframe) search.observe(*keyframe,scan.discovery().learned());
+    if (image) navigation->track(state.position);
+    if (keyframe && !keyframe->points.empty()) search.observe(keyframe->tick,history.learned());
     search.update(tick);
-    // Pick a view on approach or, after a panorama, from the completed scan.
-    // Check the route against the latest map again when the leg starts.
-    const bool due = survey.legDue(tick);
-    if ((image || due) && !next && survey.planning(tick) &&
-        search.reason() == SurveySearch::Stop::none)
-        next = scan.nextView(survey.to);
-    if (due) {
-        survey.nextLeg(tick,next,scan.map(),cameraPeriod);
-        next.reset();
+    // Plan from the latest observations when the drone reaches a waypoint.
+    if (survey.legDue(tick)) {
+        std::optional<Viewpoint> next;
+        if (search.reason() == SurveySearch::Stop::none)
+            next = history.nextView(survey.to,lens,*navigation);
+        survey.nextLeg(tick,next,*navigation,cameraPeriod);
     }
-    const auto target = survey.target(tick,pilot->plan);
-    return Sample<Motors>{tick,pilot->fly(*packet.motion,image,lens,target)};
+    return Sample<Motors>{tick,stabilize(state,packet.motion->value,survey.target(tick))};
 }
 
 namespace {
@@ -61,26 +70,20 @@ static_assert(std::is_trivially_copyable_v<MotorCommand> && sizeof(MotorCommand)
 
 } // namespace
 
-RoomNetwork::RoomNetwork(WifiSettings wifi, CameraMount lens, const SurfaceModel& surfaces)
-    : RoomNetwork(wifi,ScanNode(lens,surfaces),1) {}
-
-RoomNetwork::RoomNetwork(WifiSettings wifi, const SensorConfig& sensors, FlightPlan plan, double minGain)
-    : RoomNetwork(wifi,ScanNode(sensors,std::move(plan),minGain),sensors.imuPeriod) {}
-
 RoomNetwork::RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod)
     : wifi(wifi), receiver(std::move(host)), imuPeriod(imuPeriod) {
     if (wifi.connected()) link.emplace();
 }
 
-void RoomNetwork::step(int tick, const Streams& sensors) {
+void RoomNetwork::step(int tick, const Sample<ImuReading>& motionSample, const Sample<RgbFrame>& frame) {
     if (!link || tick <= lastTick) return;
     lastTick = tick;
     // A setpoint is valid only until the next scheduled IMU reading.
     if (latest && tick-latest->tick >= imuPeriod) latest.reset();
 
     Capture capture{tick, 0};
-    if (wifi.publishImu && sensors.latest(imu).tick == tick) capture.streams |= motion;
-    if (wifi.publishCamera && sensors.latest(camera).tick == tick) capture.streams |= image;
+    if (wifi.publishImu && motionSample.tick == tick) capture.streams |= motion;
+    if (wifi.publishCamera && frame.tick == tick) capture.streams |= image;
     if (!capture.streams) return;
 
     Capture received;
@@ -89,13 +92,13 @@ void RoomNetwork::step(int tick, const Streams& sensors) {
     if (received.streams & motion) {
         auto& sample = packet.motion.emplace();
         sample.tick = received.tick;
-        link->upload(&sensors.latest(imu).value, &sample.value, sizeof sample.value);
+        link->upload(&motionSample.value, &sample.value, sizeof sample.value);
         ++counts.imu;
     }
     if (received.streams & image) {
         auto& sample = packet.image.emplace();
         sample.tick = received.tick;
-        const auto& pixels = sensors.latest(camera).value.pixels;
+        const auto& pixels = frame.value.pixels;
         if (pixels.size() != sample.value.pixels.size())
             throw std::invalid_argument("Invalid RGB frame size");
         link->upload(pixels.data(), sample.value.pixels.data(), pixels.size());

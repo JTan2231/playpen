@@ -29,7 +29,7 @@ void Scene::sampleSensors() {
     quad.sample(world, quadIndex(), ticks, scenario ? scenario->sensors(ticks, scenario->quadStart)
                                                    : SensorFault::none);
     if (network) {
-        network->step(ticks,quad.sensors);
+        network->step(ticks,quad.sensors.latest(imu),quad.sensors.latest(camera));
         if (const auto& command = network->command()) quad.nodes.motors = command->value;
     }
 }
