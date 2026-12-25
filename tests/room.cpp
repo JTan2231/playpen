@@ -129,24 +129,26 @@ static Result circuit(Scenario preset, double degrees) {
     assert(length(scene.drone().position - roomStart) < 1e-9);
     const robots::CameraMount mount{quadLens.offset, Quat::axisAngle({0,1,0}, degrees*sim::pi/180)};
     const auto lens = roomCamera(mount,preset.room->map.seed,scene.indoor);
-    auto& network = *scene.quad.nodes.network;
+    auto& network = *scene.network;
     double sweep = 0, peak = 0, minInward = 1;
     bool leftEllipse = false, crossedHall = false, reachedRoom = false;
     std::size_t baseline = 0;
     auto target = roomPad + Viewpoint{}.position;
     while (scene.ticks < scene.endTick()) {
         const auto last = scene.drone().position;
-        if (guided && scene.ticks >= orbitEnd && !scene.returning() &&
-            (scene.ticks-orbitEnd)%legTicks == 0) {
-            // Check actual motion against the last delivered destination.
-            assert(length(last-target) < 0.1);
-            assert(network.feedback());
-            const auto& hint = *network.feedback();
-            target = roomPad + hint.target.position;
-            // A short leg may be needed to line up with a narrow doorway.
-            if (hint.action != ScanAction::land) {
-                assert(std::hypot(target.x-last.x,target.y-last.y) > 0.05);
-                assert(length(target-last) <= maxStep+0.1);
+        if (guided) {
+            assert(network.command() && network.command()->tick == scene.ticks);
+            assert(scene.quad.nodes.motors == network.command()->value);
+            // Check the flown leg against the host's planned destination.
+            const auto& route = network.host().route();
+            if (scene.ticks >= orbitEnd && (scene.ticks-orbitEnd)%legTicks == 0 &&
+                (!scene.returning() || scene.ticks == route.returnStart)) {
+                assert(length(last-target) < 0.1);
+                if (!scene.returning()) {
+                    target = roomPad + route.to.position;
+                    assert(std::hypot(target.x-last.x,target.y-last.y) > 0.05);
+                    assert(length(target-last) <= maxStep+0.1);
+                }
             }
         }
         scene.step();
@@ -163,7 +165,7 @@ static Result circuit(Scenario preset, double degrees) {
         if (scene.time() >= 4 && scene.ticks <= scene.endTick()-4*Scene::hz) {
             assert(p.z > 1.8 && p.z < (scene.ticks <= orbitEnd ? 2.2 : 3.2));
             // Verify the entire flown path against the physical walls,
-            // including the return after the last host command.
+            // including the host-directed return.
             for (const auto& wall : scene.indoor.walls) {
                 const auto& b = scene.world.obstacles[wall.obstacle];
                 const auto d = p-b.center;
@@ -186,16 +188,16 @@ static Result circuit(Scenario preset, double degrees) {
         }
     }
     if (guided) {
-        assert(leftEllipse && scene.returning() && !scene.unsafeHint());
+        assert(leftEllipse && scene.returning() && !scene.blocked());
         assert(scene.spacesVisited() == scene.indoor.spaces.size());
         // The gain cutoff can be reached back in the main corridor,
-        // where the pilot can make a direct approach to the pad.
+        // where the host can plan a direct approach to the pad.
         assert(scene.returnDuration() >= returnTicks);
         assert(peak > 2.4 && peak < 3.2); // Climb in the main corridor.
-        assert(minInward < 0.96);         // The pilot also followed a turn request.
+        assert(minInward < 0.96);         // The host also commanded a turn.
         const auto& search = network.host().progress();
         // Seed 17 is still productive after the fifth adaptive pass.
-        assert(scene.passes()-1 > 5 && scene.landingCommand());
+        assert(scene.passes()-1 > 5);
         assert(int(search.history().size()) == scene.passes());
         assert(search.reason() == SurveySearch::Stop::diminishing);
         const auto& passes = search.history();
@@ -212,13 +214,11 @@ static Result circuit(Scenario preset, double degrees) {
     assert(length(scene.drone().position - roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
 
-    // The last exposure is still in transit at the end of the flight.
-    assert(network.stats().camera == scene.ticks/framePeriod);
-    network.finish();
-    assert(network.stats().imu == 1 + scene.ticks && !network.stats().dropped);
+    assert(network.stats().camera == 1 + scene.ticks/framePeriod);
+    assert(network.stats().imu == 1 + scene.ticks);
     const auto& scan = network.host();
     assert(scan.frames() == 1 + scene.ticks/framePeriod);
-    assert(network.stats().feedback == (guided ? scan.frames() : 0));
+    assert(network.stats().commands == (guided ? scene.ticks+1 : 0));
     assert(scan.discovery().total() > 0);
     // Only the test translates the host's local map into the simulator frame.
     auto model = scan.splats();
@@ -240,29 +240,32 @@ static Result circuit(Scenario preset, double degrees) {
     return {scan.discovery().total(),baseline,measureCompleteness(scene.indoor,scene.world.obstacles,model)};
 }
 
-// Lose guidance at the far corner, before the first search pass ends.
-// The local pilot must cross the hallway before descending.
 static void lostLink(Scenario preset) {
     preset.room->guided = true;
     Scene scene(&preset);
-    scene.quad.nodes.network.reset(); // Feed a scripted sequence directly to the pilot.
-    const int lost = orbitEnd + 4*legTicks;
-    while (scene.ticks < scene.endTick()) {
-        std::optional<ScanHint> hint;
-        if (scene.ticks >= orbitEnd && scene.ticks < lost) {
-            const auto action = scene.ticks == orbitEnd ? ScanAction::extend : ScanAction::survey;
-            hint = ScanHint{scene.ticks-1,{surveyMax,sim::pi},action};
-        }
-        scene.quad.nodes.hint = hint;
+    while (scene.ticks < orbitStart) scene.step();
+    assert(scene.drone().position.z > 1.8 && scene.quad.outputs.speed[0] > 0);
+    // The already-delivered command executes once. Without a host, even
+    // fresh sensor data cannot generate another command or a return flight.
+    scene.network.reset();
+    scene.step();
+    assert(scene.quad.nodes.motors == Motors{});
+    const auto speeds = scene.quad.outputs.speed;
+    for (int i = 0; i < framePeriod; ++i) {
         scene.step();
-        const auto p = scene.drone().position-roomPad;
-        if (scene.ticks == lost) assert(length(p-surveyMax) < 0.1);
-        if (scene.ticks > lost && scene.ticks < lost+returnTicks) assert(p.z > 1.8);
-        if (scene.ticks >= lost+returnTicks) assert(std::hypot(p.x,p.y) < 0.1);
+        assert(scene.quad.nodes.motors == Motors{});
     }
-    assert(scene.returning() && !scene.landingCommand());
-    assert(scene.ticks == lost + returnTicks + Scene::duration*Scene::hz - orbitEnd);
-    assert(length(scene.drone().position-roomStart) < 0.05);
+    for (int i = 0; i < 4; ++i) assert(scene.quad.outputs.speed[i] < speeds[i]);
+    assert(!scene.returning());
+
+    for (auto wifi : {WifiSettings{1,2}, WifiSettings{1,1,false,true}, WifiSettings{1,1,true,false}}) {
+        preset.room->wifi = wifi;
+        Scene idle(&preset);
+        while (idle.ticks < Scene::hz) idle.step();
+        assert(idle.network->stats().commands == 0);
+        assert(idle.quad.outputs.speed == Motors{});
+        assert(length(idle.drone().position-roomStart) < 0.01);
+    }
 }
 
 int main() {

@@ -2,6 +2,7 @@
 
 #include "maps.hpp"
 #include "../robots/robot.hpp"
+#include "../robots/network.hpp"
 #include <cstring>
 #include <optional>
 

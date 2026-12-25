@@ -21,6 +21,7 @@ public:
                             const Sample<RgbFrame>* image);
     int frames() const { return frameCount; }
     const Discovery& discovery() const { return survey; }
+    const Navigation& map() const { return navigation; }
     Viewpoint nextView(std::optional<Viewpoint> start = {}) const;
     int viewScore() const;
     std::vector<Gaussian> splats() const;

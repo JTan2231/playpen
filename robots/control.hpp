@@ -61,31 +61,39 @@ struct FlightPlan {
     SurfaceModel surfaces{};
 };
 
-// Guided pilot and host both use the launch marker as their origin.
+// Room flights use the launch marker as their origin.
 constexpr Vec3 localStart{0, 0, Quadcopter::halfHeight};
 
+// The controller runs locally for scripted flights and on the host for surveys.
 struct Pilot {
     FlightPlan plan;
-    bool guided;
     Estimate state{plan.start};
+
+    Motors fly(const Sample<ImuReading>& motion, const Sample<RgbFrame>* image,
+               const CameraMount& lens, const std::optional<Target>& target);
+};
+
+// The host inserts survey legs between the baseline orbit and descent.
+struct SurveyRoute {
     Viewpoint from, to;
     int passes = 1, returnStart = -1;
-    bool landingCommand = false, unsafeHint = false;
+    bool blocked = false;
 
-    Pilot(FlightPlan plan, bool guided) : plan(std::move(plan)), guided(guided) {}
     int descentTick() const {
         return home.empty() ? orbitEnd + (passes-1)*passTicks : home.back().tick;
     }
-    Motors fly(const Sample<ImuReading>& motion, const Sample<RgbFrame>& image,
-               const SensorConfig& sensors, const std::optional<ScanHint>& hint = {});
+    bool legDue(int tick) const { return !finished && tick >= boundary; }
+    bool planning(int tick) const { return !finished && tick > boundary - tickRate/2; }
+    void nextLeg(int tick, std::optional<Viewpoint> goal, const Navigation& map, int cameraPeriod);
+    std::optional<Target> target(int tick, const FlightPlan& plan) const;
 
 private:
-    Navigation navigation{plan.surfaces};
+    int boundary = orbitEnd;
+    bool finished = false;
     std::vector<Vec3> trail;
     struct Stop { int tick; Viewpoint view; };
     std::vector<Stop> home;
-    void planReturn(int cameraPeriod);
-    void nextLeg(int boundary, int cameraPeriod, const std::optional<ScanHint>& hint);
+    void planReturn(int tick, const Navigation& map, int cameraPeriod);
 };
 
 } // namespace robots

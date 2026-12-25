@@ -18,6 +18,7 @@ struct Setup {
     Spawn<robots::QuadRobot> quad;
     std::optional<Spawn<robots::RoverRobot>> rover{};
     std::optional<Scenario> scenario{};
+    std::function<robots::RoomNetwork()> network{};
 };
 
 Setup setupFor(const Scenario* scenario = nullptr, bool cameraOnly = false);

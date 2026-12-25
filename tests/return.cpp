@@ -17,33 +17,45 @@ static bool clear(const Scene& scene, Vec3 p, Vec3 half) {
     return true;
 }
 
-static void fly(Scene& scene, const std::optional<ScanHint>& hint = {}) {
-    scene.quad.nodes.hint = hint;
-    scene.step();
-    // A conservative envelope for the chassis and four spinning propellers.
-    const auto up = scene.drone().orientation.rotate({0,0,1});
-    const double radius = length(scene.drone().half);
-    const double vertical = robots::Quadcopter::halfHeight + radius*std::hypot(up.x,up.y);
-    assert(clear(scene,scene.drone().position,{radius,radius,vertical}));
-}
+// Substitute a scripted host so the test can force a route around a
+// corner. Only the host sees the destinations. The quad gets motor speeds.
+struct ScriptedHost {
+    Pilot pilot;
+    SurveyRoute route;
+    RoomScan scan;
 
-static void aim(Scene& scene, Vec3 target, double yaw) {
-    const bool extend = (scene.ticks-orbitEnd)%passTicks == 0;
-    const auto action = extend ? ScanAction::extend : ScanAction::survey;
-    fly(scene,ScanHint{scene.ticks-1,{target-roomPad,yaw},action});
-}
+    void fly(Scene& scene, std::optional<Viewpoint> goal = {}) {
+        const auto& sensors = scene.quad.sensors;
+        const auto& motion = sensors.latest(imu);
+        const auto& frame = sensors.latest(camera);
+        const auto* image = frame.tick == motion.tick ? &frame : nullptr;
+        scan.read(motion,image);
+        route.nextLeg(motion.tick,goal,scan.map(),sensors.config().cameraPeriod);
+        const auto target = route.target(motion.tick,pilot.plan);
+        scene.quad.nodes.motors = pilot.fly(motion,image,sensors.config().lens,target);
+        scene.step();
+
+        // A conservative envelope for the chassis and four spinning propellers.
+        const auto up = scene.drone().orientation.rotate({0,0,1});
+        const double radius = length(scene.drone().half);
+        const double vertical = Quadcopter::halfHeight + radius*std::hypot(up.x,up.y);
+        assert(clear(scene,scene.drone().position,{radius,radius,vertical}));
+    }
+};
 
 int main() {
     Scenario preset = *findScenario("room");
     preset.room->map.seed = 17;
     preset.room->guided = true;
-    Scene scene(&preset);
-    scene.quad.nodes.network.reset(); // Use scripted guidance instead of the scan host.
+    auto setup = setupFor(&preset);
+    setup.network = {};
+    Scene scene(setup);
+    ScriptedHost host{{survey},{},RoomScan(scene.quad.sensors.config().lens,survey.surfaces)};
 
-    while (scene.ticks < orbitEnd) fly(scene);
+    while (scene.ticks < orbitEnd) host.fly(scene);
 
     // Turn from the main hallway into its side branch and continue into
-    // the room beyond. Only the test uses the floor plan to send hints.
+    // the room beyond. Only the test uses the floor plan to select goals.
     const Vec3 home = roomPad + Viewpoint{}.position;
     // Face the branch during the approach so the onboard camera sees
     // the floor through the doorway before the first crossing request.
@@ -59,15 +71,16 @@ int main() {
         const int legs = int(std::ceil(length(goal-from)/2.4));
         for (int leg = 1; leg <= legs; ++leg) {
             const Vec3 target = from + (goal-from)*(double(leg)/legs);
-            aim(scene,target,yaw);
-            for (int t = 1; t < legTicks; ++t) fly(scene);
-            assert(!scene.returning() && length(scene.drone().position-target) < 0.1);
+            host.fly(scene,Viewpoint{target-roomPad,yaw});
+            for (int t = 1; t < legTicks; ++t) host.fly(scene);
+            assert(host.route.returnStart < 0 && length(scene.drone().position-target) < 0.1);
         }
         if (i == 3) {
-            // A fresh hint through the side wall must also trigger a return.
-            Scene unsafe = scene;
-            aim(unsafe,goal+Vec3{2.4,0,0},yaw);
-            assert(unsafe.unsafeHint() && unsafe.returning());
+            // The host rejects an attempted shortcut through the side wall.
+            auto unsafe = host.route;
+            unsafe.nextLeg(scene.ticks,Viewpoint{goal-roomPad+Vec3{2.4,0,0},yaw},
+                           host.scan.map(),framePeriod);
+            assert(unsafe.blocked && unsafe.returnStart == scene.ticks);
         }
         from = goal;
     }
@@ -78,18 +91,18 @@ int main() {
         if (!clear(scene,from+(home-from)*(i/1000.),{})) blocked = true;
     assert(blocked);
 
-    // The link goes silent. Require a safe return without another hint.
-    const int lost = scene.ticks;
+    // Stop exploring. The host must fly back around the corner before descent.
+    const int start = scene.ticks;
     constexpr int landing = Scene::duration*Scene::hz-orbitEnd;
-    while (scene.ticks < scene.endTick()) {
-        fly(scene);
-        assert(scene.returning() && !scene.landingCommand() && !scene.unsafeHint());
-        assert(scene.ticks-lost <= 2*(lost-orbitEnd)+landing);
+    do {
+        host.fly(scene);
+        assert(host.route.returnStart == start && !host.route.blocked);
+        assert(scene.ticks-start <= 2*(start-orbitEnd)+landing);
         const Vec3 p = scene.drone().position-roomPad;
-        if (scene.endTick()-scene.ticks > landing) assert(p.z > 1.8);
+        if (scene.ticks < host.route.descentTick()) assert(p.z > 1.8);
         else assert(std::hypot(p.x,p.y) < 0.1);
-    }
+    } while (scene.ticks < host.route.descentTick()+landing);
     assert(length(scene.drone().position-roomStart) < 0.05);
     assert(length(scene.drone().velocity) < 0.01);
-    std::puts("Indoor lost-link return test passed");
+    std::puts("Indoor host-directed return test passed");
 }

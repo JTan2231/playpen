@@ -1,7 +1,6 @@
 #pragma once
 
 #include "control.hpp"
-#include "network.hpp"
 
 namespace robots {
 
@@ -35,13 +34,14 @@ struct Robot {
     }
 };
 
+// Only scripted quads have a local pilot. A guided quad starts each
+// step with idle motors until the network delivers the host's setpoint.
 struct FlightNodes {
-    Pilot pilot;
-    std::optional<RoomNetwork> network;
-    std::optional<ScanHint> hint{}; // A detached pilot can also accept an external feed.
+    std::optional<Pilot> local;
+    Motors motors{};
 
     void observe(int tick, const Sensors& sensors);
-    Motors command(const Sensors& sensors);
+    Motors command(const Sensors&) const { return motors; }
 };
 
 using RoverRobot = Robot<Driver, Rover>;
@@ -53,11 +53,7 @@ inline const SensorConfig quadSensors{quadLens, 5678};
 RoverRobot makeRover(DrivePlan plan, SensorConfig config = roverSensors,
                      CameraAppearance appearance = {});
 QuadRobot makeQuadcopter(FlightPlan plan, SensorConfig config = quadSensors,
-                         CameraAppearance appearance = {}, std::optional<WifiSettings> scan = {});
-// The survey starts at localStart. Its baseline must reach Viewpoint{} at
-// orbitEnd, where the pilot can insert guided legs before the planned descent.
-QuadRobot makeGuidedQuadcopter(FlightPlan plan, SensorConfig config = quadSensors,
-                               CameraAppearance appearance = {}, WifiSettings wifi = {},
-                               double minGain = defaultMinGain);
+                         CameraAppearance appearance = {});
+QuadRobot makeGuidedQuadcopter(SensorConfig config = quadSensors, CameraAppearance appearance = {});
 
 } // namespace robots

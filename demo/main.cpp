@@ -12,6 +12,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -82,10 +83,9 @@ struct Playback {
     void advance(int ticks) {
         for (int i = 0; i < ticks && scene.ticks < stop; ++i) {
             scene.step();
-            if (scene.quad.nodes.pilot.guided) stop = scene.endTick();
+            if (scene.guided()) stop = scene.endTick();
             if (healthy) healthy->step();
         }
-        if (scene.ticks == stop && scene.quad.nodes.network) scene.quad.nodes.network->finish();
     }
 
     const Color* frame(Renderer& renderer) const {
@@ -105,7 +105,7 @@ struct Playback {
         const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
                             : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
                             : "NO SURFACES RECONSTRUCTED";
-        const auto& host = scene.quad.nodes.network->host();
+        const auto& host = scene.network->host();
         return SplatViewer(host.splats(),message,host.discovery().total());
     }
 };
@@ -126,30 +126,35 @@ int roomReport(const Scenario* preset, bool capture = false) {
         auto viewer = run.viewer();
         return writeImage(viewer.frame());
     }
-    const auto& host = s.quad.nodes.network->host();
+    const auto& host = s.network->host();
     const auto& noise = s.quad.sensors.config().noise;
     const auto& wifi = room.wifi;
-    const auto& stats = s.quad.nodes.network->stats();
+    const auto& stats = s.network->stats();
     const auto model = host.splats();
     const auto& discovery = host.discovery();
     const auto halls = s.indoor.hallCount();
     std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n"
                 "Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
-                "Wi-Fi: quad network %u, host network %u, %s, %d Mbps, camera %s, IMU %s\n"
-                "Host received: %d RGB frames, %d IMU samples, %d RGB frames dropped on upload\n"
-                "Guidance: %s, %d hints received by quad\n"
+                "Wi-Fi: quad network %u, host network %u, %s, camera %s, IMU %s\n"
+                "Host received: %d RGB frames, %d IMU samples\n"
+                "Host control: %s, %d motor commands received by quad\n"
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Room scan: %d RGB frames, %zu Gaussians\n",
                 room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
                 halls == 1 ? "" : "s",s.world.obstacles.size()-s.indoor.firstBox,room.cameraAngle,travel,peak,
                 sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
-                wifi.connected() ? "connected" : "offline",wifi.mbps,
+                wifi.connected() ? "connected via TCP loopback" : "offline",
                 wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
-                stats.camera,stats.imu,stats.dropped,room.guided ? "on" : "off",stats.feedback,
+                stats.camera,stats.imu,stats.commands ? "on" : room.guided ? "unavailable" : "off",stats.commands,
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
     if (noise.enabled())
         std::printf("Sensor noise (1-100): %s\n",noiseLevels(noise).c_str());
     if (room.guided) {
+        if (!stats.commands) {
+            std::puts(!wifi.connected() ? "Motors stayed off because the host was offline."
+                                        : "Motors stayed off because the host needs both camera and IMU data.");
+            return 0;
+        }
         std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
         const auto& search = host.progress();
         const auto& passes = search.history();
@@ -165,8 +170,7 @@ int roomReport(const Scenario* preset, bool capture = false) {
             else
                 std::printf(", %.2f%% of baseline rate\n",100*pass.rate()/passes.front().rate());
         }
-        const char* reason = s.unsafeHint() ? "pilot could not verify a clear path"
-                           : !s.landingCommand() ? "no fresh host command"
+        const char* reason = s.blocked() ? "host could not verify a clear path"
                            : search.reason() == SurveySearch::Stop::diminishing ? "diminishing returns"
                            : "insufficient evidence";
         const int count = s.passes()-1;
@@ -253,7 +257,7 @@ void terminal(const Color* pixels, const Scene& scene) {
         out += "\033[0m\r\n";
     }
     const auto& p = scene.scenario;
-    if (p && p->room && scene.quad.nodes.pilot.guided) {
+    if (p && p->room && scene.guided()) {
         const auto phase = surveyPhase(scene);
         std::snprintf(buf,sizeof buf,"%5.2f s  %-10s  Quad %.2f m  Camera %g deg down  Seed %u  Ctrl+C to exit",
                       scene.time(),phase.label,scene.drone().position.z,p->room->cameraAngle,scene.indoor.seed);
@@ -323,7 +327,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
         else if (!window.present(pixels)) break;
         run.advance(Scene::hz/fps);
         if (run.scene.ticks == run.stop) {
-            if (!useTerminal && run.scene.quad.nodes.network) {
+            if (!useTerminal && run.scene.network) {
                 inspect(window,run.viewer());
                 break;
             }
@@ -348,8 +352,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         const char* value = argc > 2 ? argv[2] : "";
         int consumed = 2;
         const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise";
-        if (noiseLevel || name == "--seed" || name == "--quad-network" || name == "--host-network" ||
-            name == "--wifi-mbps" || name == "--spaces") {
+        if (noiseLevel || name == "--seed" || name == "--spaces" ||
+            name == "--quad-network" || name == "--host-network") {
             std::uint32_t number;
             const auto* end = value + std::strlen(value);
             const auto parsed = std::from_chars(value,end,number);
@@ -372,12 +376,7 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 }
                 room.map.spaces = number;
             } else if (name == "--quad-network") wifi.quadNetwork = number;
-            else if (name == "--host-network") wifi.hostNetwork = number;
-            else if (number >= 1 && number <= 10000) wifi.mbps = number;
-            else {
-                std::fprintf(stderr,"Expected --wifi-mbps from 1 to 10000.\n");
-                return false;
-            }
+            else wifi.hostNetwork = number;
         } else if (name == "--guided" || name == "--noisy") {
             consumed = 1;
             if (name == "--guided") room.guided = true;
@@ -429,7 +428,7 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     auto option = [&](const char* name) { return argc > 1 && std::strcmp(argv[1],name) == 0; };
     const bool sensorReel = option("--sensors");
     const bool reel = option("--faults") || sensorReel;
@@ -494,17 +493,20 @@ int main(int argc, char** argv) {
               "  --noisy                              Set camera and IMU noise to level 50 unless overridden.\n"
               "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default clean).\n"
               "  --camera-noise N                     Black and white pixel noise, 1 to 100 (default clean).\n"
-              "  --quad-network N --host-network N    Matching Wi-Fi IDs connect (default 1, 0 disconnects).\n"
-              "  --publish camera,imu|camera|imu|none  The host scan needs both streams (default camera,imu).\n"
-              "  --wifi-mbps N                        Payload rate from 1 to 10000 Mbps (default 150).\n"
-              "  --guided                             Fly one orbit, then explore using the camera and IMU.\n"
-              "                                       Return when the discovery rate reaches the cutoff. No pass limit.\n"
+              "  --quad-network N --host-network N    Matching Wi-Fi IDs connect over TCP loopback (default 1, 0 disconnects).\n"
+              "  --publish camera,imu|camera|imu|none  Scanning and guided flight need both streams (default camera,imu).\n"
+              "  --guided                             The host plans the flight and sends rotor speeds to the quad.\n"
+              "                                       Orbit once, then explore. Return at the discovery cutoff. No pass limit.\n"
+              "                                       Motors stay off if the host is offline or either stream is disabled.\n"
               "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate (default %g%%, enables guidance).\n"
-              "Room --headless reports newly discovered surface samples and the host's current view score.\n"
+              "Room --headless reports motor commands, newly discovered surface samples and the host's current view score.\n"
               "The room window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               IndoorSource::minSpaces,IndoorSource::maxSpaces,100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
+} catch (const std::runtime_error& error) {
+    std::fprintf(stderr,"playpen: %s\n",error.what());
+    return 1;
 }

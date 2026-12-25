@@ -24,32 +24,26 @@ void actuate(Quadcopter& quad, Body& body, const std::vector<Box>&,
     quad.fly(body, command, 1.0/tickRate);
 }
 
-void FlightNodes::observe(int tick, const Sensors& sensors) {
-    if (!network) return;
-    network->step(tick, sensors);
-    hint = network->feedback();
-}
-
-Motors FlightNodes::command(const Sensors& sensors) {
-    return pilot.fly(sensors.latest(imu), sensors.latest(camera), sensors.config(), hint);
+void FlightNodes::observe(int, const Sensors& sensors) {
+    if (!local) {
+        motors = {};
+        return;
+    }
+    const auto& reading = sensors.latest(imu);
+    const auto target = local->plan.trajectory(double(reading.tick)/tickRate);
+    motors = local->fly(reading,&sensors.latest(camera),sensors.config().lens,target);
 }
 
 RoverRobot makeRover(DrivePlan plan, SensorConfig config, CameraAppearance appearance) {
     return {Driver{std::move(plan)}, Sensors(config, std::move(appearance))};
 }
 
-QuadRobot makeQuadcopter(FlightPlan plan, SensorConfig config, CameraAppearance appearance,
-                         std::optional<WifiSettings> scan) {
-    FlightNodes nodes{Pilot(std::move(plan), false), std::nullopt};
-    if (scan) nodes.network.emplace(*scan, ScanConfig{config.lens, false, defaultMinGain, nodes.pilot.plan.surfaces});
-    return {std::move(nodes), Sensors(config, std::move(appearance))};
+QuadRobot makeQuadcopter(FlightPlan plan, SensorConfig config, CameraAppearance appearance) {
+    return {FlightNodes{Pilot{std::move(plan)}}, Sensors(config, std::move(appearance))};
 }
 
-QuadRobot makeGuidedQuadcopter(FlightPlan plan, SensorConfig config, CameraAppearance appearance,
-                               WifiSettings wifi, double minGain) {
-    RoomNetwork network(wifi, {config.lens, true, minGain, plan.surfaces});
-    FlightNodes nodes{Pilot(std::move(plan), true), std::move(network)};
-    return {std::move(nodes), Sensors(config, std::move(appearance))};
+QuadRobot makeGuidedQuadcopter(SensorConfig config, CameraAppearance appearance) {
+    return {FlightNodes{}, Sensors(config, std::move(appearance))};
 }
 
 } // namespace robots

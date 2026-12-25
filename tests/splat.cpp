@@ -26,9 +26,9 @@ static void stereo(int shift, double depth) {
     });
 
     RoomScan scan(quadCameraMount(0));
-    RoomNetwork network({},{quadCameraMount(0),true});
-    int firstScore = 0, firstTick = -1;
-    bool delivered = false;
+    const FlightPlan idle{localStart, {0x08dfcd,{},0.69}, [](double) { return std::nullopt; }};
+    RoomNetwork network({},SensorConfig{quadCameraMount(0)},idle);
+    int firstScore = -1;
     for (int tick = 0; tick <= 8*framePeriod; ++tick) {
         sensors.sample({empty,0,tick,1.0/tickRate});
         scan.read(sensors.latest(imu), &sensors.latest(camera));
@@ -37,8 +37,7 @@ static void stereo(int shift, double depth) {
         assert(scan.discovery().total() == total);
         assert(scan.frames() == 1 + tick/framePeriod);
         if (tick == 0) assert(scan.splats().empty());
-        if (firstTick < 0 && total) {
-            firstTick = tick;
+        if (firstScore < 0 && total) {
             firstScore = scan.viewScore();
             // A proposed move should keep the newly triangulated patch in view.
             const auto target = scan.nextView();
@@ -46,18 +45,14 @@ static void stereo(int shift, double depth) {
             assert(scan.discovery().score(target.position + body.rotate(quadLens.offset),body) > 0);
         }
 
-        // The host should score the same surfaces as the direct scan
-        // without access to a scene. Baseline replies are neutral.
+        // The host scores the same surfaces as the direct scan. Even as
+        // new surfaces appear, the idle flight plan keeps all motors off.
         network.step(tick,sensors);
-        const auto& hint = network.feedback();
-        if (!delivered && hint && hint->tick == firstTick) {
-            assert(network.stats().discovery == firstScore);
-            assert(hint->target.yaw == 0 && length(hint->target.position-Viewpoint{}.position) == 0);
-            delivered = true;
-        }
+        if (tick%framePeriod == 0) assert(network.stats().discovery == scan.viewScore());
+        assert(network.command() && network.command()->tick == tick);
+        assert(network.command()->value == Motors{});
     }
-    network.finish();
-    assert(delivered && firstScore > scan.viewScore());
+    assert(firstScore > scan.viewScore());
     assert(network.host().discovery().total() == scan.discovery().total());
     assert(network.stats().discovery == scan.viewScore());
     const auto model = scan.splats();

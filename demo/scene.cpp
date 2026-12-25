@@ -12,6 +12,7 @@ Scene::Scene(const Setup& setup) : Scene(setup, setup.map()) {}
 Scene::Scene(const Setup& setup, Map map)
     : indoor(std::move(map.indoor)), appearance(std::move(map.appearance)),
       quad(setup.quad.build(appearance)), scenario(setup.scenario), visited(indoor.spaces.size()) {
+    if (setup.network) network.emplace(setup.network());
     world.obstacles = std::move(map.obstacles);
     if (setup.rover) {
         rover.emplace(setup.rover->build(appearance));
@@ -27,6 +28,10 @@ void Scene::sampleSensors() {
                                                       : SensorFault::none);
     quad.sample(world, quadIndex(), ticks, scenario ? scenario->sensors(ticks, scenario->quadStart)
                                                    : SensorFault::none);
+    if (network) {
+        network->step(ticks,quad.sensors);
+        if (const auto& command = network->command()) quad.nodes.motors = command->value;
+    }
 }
 
 void Scene::step() {

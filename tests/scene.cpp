@@ -53,7 +53,7 @@ static void mapSources() {
     Scene first(setup);
     setup.rover.reset();
     Scene second(setup);
-    assert(builds == 2 && !second.hasRover() && !second.quad.nodes.network);
+    assert(builds == 2 && !second.hasRover() && !second.network);
     assert(first.rover->sensors.latest(robots::camera).value.pixel(320,240) == 0x123456);
     assert(first.quad.sensors.latest(robots::camera).value.pixel(320,240) == 0x123456);
     first.world.obstacles.clear();

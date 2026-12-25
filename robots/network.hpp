@@ -11,13 +11,12 @@ namespace robots {
 struct WifiSettings {
     unsigned quadNetwork = 1, hostNetwork = 1; // Zero disconnects an endpoint.
     bool publishCamera = true, publishImu = true;
-    int mbps = 150; // Effective payload rate.
 
     bool connected() const { return quadNetwork && quadNetwork == hostNetwork; }
 };
 
 struct NetworkStats {
-    int camera = 0, imu = 0, dropped = 0, feedback = 0;
+    int camera = 0, imu = 0, commands = 0;
     int discovery = 0; // Host telemetry only, never part of the reply.
     double lastGain = -1; // Relative to the first orbit, when available.
 };
@@ -29,18 +28,15 @@ struct QuadPacket {
     std::optional<Sample<RgbFrame>> image;
 };
 
-struct ScanConfig {
-    CameraMount lens;
-    bool guided = false;
-    double minGain = defaultMinGain;
-    SurfaceModel surfaces{};
-};
-
+// Only the host has the survey plan, state estimate and map. The passive
+// constructor reconstructs the room without controlling the aircraft.
 class ScanNode {
 public:
-    explicit ScanNode(const ScanConfig& config)
-        : scan(config.lens, config.surfaces), guided(config.guided), search(config.minGain) {}
-    std::optional<ScanHint> receive(const QuadPacket& packet);
+    explicit ScanNode(CameraMount lens, const SurfaceModel& surfaces = {});
+    ScanNode(const SensorConfig& sensors, FlightPlan plan, double minGain = defaultMinGain);
+    std::optional<Sample<Motors>> receive(const QuadPacket& packet);
+    bool guided() const { return pilot.has_value(); }
+    const SurveyRoute& route() const { return survey; }
     int frames() const { return scan.frames(); }
     int score() const { return currentScore; }
     const Discovery& discovery() const { return scan.discovery(); }
@@ -49,36 +45,37 @@ public:
 
 private:
     RoomScan scan;
-    bool guided;
+    CameraMount lens;
+    int cameraPeriod = framePeriod;
+    std::optional<Pilot> pilot;
+    SurveyRoute survey;
+    std::optional<Viewpoint> next;
     SurveySearch search;
-    Viewpoint target;
-    int currentScore = 0, plannedTick = -1;
+    int currentScore = 0, lastMotion = -1;
 };
 
-// Each direction has independent bandwidth. The host node only runs on
-// deliveries, including any still in flight after landing.
+// Sensor uploads and motor replies share a synchronous TCP connection.
+// Ticks are capture timestamps, independent of transport time.
 class RoomNetwork {
 public:
-    RoomNetwork(WifiSettings wifi, const ScanConfig& config)
-        : wifi(wifi), uplink(tickRate, wifi.mbps), downlink(tickRate, wifi.mbps),
-          receiver(config) {}
+    RoomNetwork(WifiSettings wifi, CameraMount lens, const SurfaceModel& surfaces = {});
+    RoomNetwork(WifiSettings wifi, const SensorConfig& sensors, FlightPlan plan,
+                double minGain = defaultMinGain);
     void step(int tick, const Streams& sensors);
-    void finish();
     const ScanNode& host() const { return receiver; }
-    const std::optional<ScanHint>& feedback() const { return latest; }
+    const std::optional<Sample<Motors>>& command() const { return latest; }
     const NetworkStats& stats() const { return counts; }
 
 private:
     WifiSettings wifi;
-    net::WifiLink<QuadPacket> uplink;
-    net::WifiLink<ScanHint> downlink;
+    std::optional<net::WifiLink> link;
     ScanNode receiver;
-    std::optional<ScanHint> latest;
+    std::optional<Sample<Motors>> latest;
     NetworkStats counts;
-    int lastTick = -1;
+    int lastTick = -1, imuPeriod = 1;
 
-    void deliverUploads(int tick);
-    void deliverFeedback(int tick);
+    RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod);
+    void reply(const Sample<Motors>& command);
 };
 
 } // namespace robots

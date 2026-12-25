@@ -1,82 +1,115 @@
 #include "network.hpp"
+#include <cstdint>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace robots {
 
-std::optional<ScanHint> ScanNode::receive(const QuadPacket& packet) {
-    if (!packet.motion) return std::nullopt;
-    const int before = scan.frames();
-    const auto keyframe = scan.read(*packet.motion, packet.image ? &*packet.image : nullptr);
-    if (scan.frames() == before) return std::nullopt;
+ScanNode::ScanNode(CameraMount lens, const SurfaceModel& surfaces)
+    : scan(lens,surfaces), lens(lens) {}
 
-    currentScore = scan.viewScore();
-    if (!guided) return std::nullopt;
+ScanNode::ScanNode(const SensorConfig& sensors, FlightPlan plan, double minGain)
+    : scan(sensors.lens,plan.surfaces), lens(sensors.lens), cameraPeriod(sensors.cameraPeriod),
+      pilot(Pilot{std::move(plan)}), search(minGain) {}
+
+std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
+    if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
+    const int tick = packet.motion->tick;
+    if (packet.image && packet.image->tick != tick) return std::nullopt;
+    lastMotion = tick;
+
+    const auto* image = packet.image ? &*packet.image : nullptr;
+    const auto keyframe = scan.read(*packet.motion,image);
+    if (image) currentScore = scan.viewScore();
+    // Wait for both streams before starting control. Between exposures
+    // each fresh IMU reading still needs a new stabilizing command.
+    if (!pilot || !scan.frames()) return std::nullopt;
+
     if (keyframe) search.observe(*keyframe,scan.discovery().learned());
-    const int tick = packet.image->tick;
-    const auto action = search.command(tick);
-    // Plan once per leg and repeat the same target during the delivery
-    // window. The previous commanded stop is where the leg will start,
-    // even though this exposure predates arrival by up to half a second.
-    const int boundary = tick + legTicks - (tick-orbitStart)%legTicks;
-    if (action == ScanAction::land) target = {};
-    else if (tick > orbitEnd-hintLifetime && boundary-tick < hintLifetime && boundary != plannedTick) {
-        target = scan.nextView(target);
-        plannedTick = boundary;
+    search.update(tick);
+    // Pick the next view on approach, while there is still parallax.
+    // Check the route against the latest map again when the leg starts.
+    if (image && !next && survey.planning(tick) && search.reason() == SurveySearch::Stop::none)
+        next = scan.nextView(survey.to);
+    if (survey.legDue(tick)) {
+        survey.nextLeg(tick,next,scan.map(),cameraPeriod);
+        next.reset();
     }
-    return ScanHint{tick,target,action};
+    const auto target = survey.target(tick,pilot->plan);
+    return Sample<Motors>{tick,pilot->fly(*packet.motion,image,lens,target)};
+}
+
+namespace {
+
+// Both endpoints run in this binary, so scalars use native byte order.
+// A capture header precedes six IMU doubles and/or a fixed-size RGB8 image.
+// Only the pixel bytes of a frame cross the socket, never its vector.
+constexpr std::uint32_t motion = 1, image = 2;
+struct Capture {
+    std::int32_t tick;
+    std::uint32_t streams;
+};
+struct MotorCommand {
+    std::int64_t tick;
+    Motors speeds;
+};
+static_assert(std::is_trivially_copyable_v<ImuReading> && sizeof(ImuReading) == 6*sizeof(double));
+static_assert(std::is_trivially_copyable_v<MotorCommand> && sizeof(MotorCommand) == 8 + 4*sizeof(double));
+
+} // namespace
+
+RoomNetwork::RoomNetwork(WifiSettings wifi, CameraMount lens, const SurfaceModel& surfaces)
+    : RoomNetwork(wifi,ScanNode(lens,surfaces),1) {}
+
+RoomNetwork::RoomNetwork(WifiSettings wifi, const SensorConfig& sensors, FlightPlan plan, double minGain)
+    : RoomNetwork(wifi,ScanNode(sensors,std::move(plan),minGain),sensors.imuPeriod) {}
+
+RoomNetwork::RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod)
+    : wifi(wifi), receiver(std::move(host)), imuPeriod(imuPeriod) {
+    if (wifi.connected()) link.emplace();
 }
 
 void RoomNetwork::step(int tick, const Streams& sensors) {
-    if (!wifi.connected() || tick <= lastTick) return;
+    if (!link || tick <= lastTick) return;
     lastTick = tick;
-    deliverUploads(tick);
-    deliverFeedback(tick);
+    // A setpoint is valid only until the next scheduled IMU reading.
+    if (latest && tick-latest->tick >= imuPeriod) latest.reset();
 
+    Capture capture{tick, 0};
+    if (wifi.publishImu && sensors.latest(imu).tick == tick) capture.streams |= motion;
+    if (wifi.publishCamera && sensors.latest(camera).tick == tick) capture.streams |= image;
+    if (!capture.streams) return;
+
+    Capture received;
+    link->upload(&capture, &received, sizeof capture);
     QuadPacket packet;
-    std::size_t bytes = 0;
-    if (wifi.publishImu) {
-        const auto& reading = sensors.latest(imu);
-        if (reading.tick == tick) {
-            packet.motion = reading;
-            bytes += 6 * sizeof(double);
-        }
+    if (received.streams & motion) {
+        auto& sample = packet.motion.emplace();
+        sample.tick = received.tick;
+        link->upload(&sensors.latest(imu).value, &sample.value, sizeof sample.value);
+        ++counts.imu;
     }
-    if (wifi.publishCamera) {
-        const auto& frame = sensors.latest(camera);
-        if (frame.tick == tick) {
-            // Keep the inertial history intact. Skip a new exposure if the
-            // previous upload hasn't cleared instead of backlogging video.
-            if (uplink.busy(tick)) ++counts.dropped;
-            else {
-                packet.image = frame;
-                bytes += frame.value.pixels.size();
-            }
-        }
+    if (received.streams & image) {
+        auto& sample = packet.image.emplace();
+        sample.tick = received.tick;
+        const auto& pixels = sensors.latest(camera).value.pixels;
+        if (pixels.size() != sample.value.pixels.size())
+            throw std::invalid_argument("Invalid RGB frame size");
+        link->upload(pixels.data(), sample.value.pixels.data(), pixels.size());
+        ++counts.camera;
     }
-    if (bytes) uplink.send(tick, bytes, std::move(packet));
+    if (auto command = receiver.receive(packet)) reply(*command);
+    counts.discovery = receiver.score();
+    counts.lastGain = receiver.progress().relativeGain();
 }
 
-void RoomNetwork::deliverUploads(int tick) {
-    uplink.deliver(tick, [&](const QuadPacket& packet) {
-        if (packet.motion) ++counts.imu;
-        if (packet.image) ++counts.camera;
-        // Transmission starts on receipt. The hint retains the exposure tick.
-        if (auto hint = receiver.receive(packet))
-            downlink.send(tick, sizeof(int) + 4 * sizeof(double) + sizeof(ScanAction), *hint);
-        counts.discovery = receiver.score();
-        counts.lastGain = receiver.progress().relativeGain();
-    });
-}
-
-void RoomNetwork::deliverFeedback(int tick) {
-    downlink.deliver(tick, [&](const ScanHint& hint) {
-        latest = hint;
-        ++counts.feedback;
-    });
-}
-
-void RoomNetwork::finish() {
-    deliverUploads(uplink.idleTick());
-    deliverFeedback(downlink.idleTick());
+void RoomNetwork::reply(const Sample<Motors>& command) {
+    const MotorCommand message{command.tick,command.value};
+    MotorCommand received;
+    link->reply(&message, &received, sizeof message);
+    latest = Sample<Motors>{int(received.tick),received.speeds};
+    ++counts.commands;
 }
 
 } // namespace robots

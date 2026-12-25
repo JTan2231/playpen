@@ -58,6 +58,7 @@ struct SurveyPhase {
 
 inline SurveyPhase surveyPhase(const Scene& scene) {
     using namespace robots;
+    if (!scene.network || !scene.network->command()) return {"MOTORS OFF",0};
     if (scene.ticks < orbitStart) return {"TAKEOFF",double(scene.ticks)/orbitStart};
     constexpr int descent = Scene::duration*Scene::hz - orbitEnd;
     const int remaining = scene.endTick() - scene.ticks;
@@ -143,8 +144,8 @@ inline void telemetry(Color* image, const Scene& scene) {
         std::snprintf(number,sizeof number,"%4.1f DEG DOWN",room.cameraAngle);
         text(image,x+100,411,number,light);
 
-        if (scene.quad.nodes.network) {
-            const auto* network = &scene.quad.nodes.network->stats();
+        if (scene.network) {
+            const auto* network = &scene.network->stats();
             const auto& wifi = room.wifi;
             if (room.guided) {
                 if (network->lastGain >= 0)
@@ -156,24 +157,21 @@ inline void telemetry(Color* image, const Scene& scene) {
             }
             rect(x,447,w,1,rule);
             text(image,x,467,"HOST WIFI",aqua);
-            if (wifi.connected()) {
-                std::snprintf(number,sizeof number,"%5d MBPS",wifi.mbps);
-                text(image,x+136,467,number,muted);
-            } else text(image,x+172,467,"OFFLINE",amber);
+            if (wifi.connected()) text(image,x+148,467,"LOCAL TCP",muted);
+            else text(image,x+172,467,"OFFLINE",amber);
 
-            auto count = [&](int offset, const char* label, int value, bool published, Color ink) {
+            auto count = [&](int offset, const char* label, int value, bool published) {
                 text(image,x+offset,501,label,muted,1);
                 std::snprintf(number,sizeof number,"%d",value);
-                text(image,x+offset,519,published ? number : "OFF",published ? ink : amber);
+                text(image,x+offset,519,published ? number : "OFF",published ? light : amber);
             };
-            count(0,"RGB FRAMES",network->camera,wifi.publishCamera,light);
-            count(94,"IMU SAMPLES",network->imu,wifi.publishImu,light);
-            count(200,"RGB DROPS",network->dropped,wifi.publishCamera,network->dropped ? amber : light);
+            count(0,"RGB FRAMES",network->camera,wifi.publishCamera);
+            count(136,"IMU SAMPLES",network->imu,wifi.publishImu);
             std::snprintf(number,sizeof number,"DISCOVERY %d",network->discovery);
             text(image,x,544,number,aqua,1);
             if (room.guided) {
-                std::snprintf(number,sizeof number,"%d HOST HINTS",network->feedback);
-                text(image,x+146,544,number,aqua,1);
+                std::snprintf(number,sizeof number,"%d MOTOR COMMANDS",network->commands);
+                text(image,x+128,544,number,aqua,1);
             }
         }
 

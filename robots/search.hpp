@@ -28,13 +28,10 @@ public:
         current.samples += learned;
     }
 
-    // Repeat the decision throughout the last second so the downlink can
-    // deliver a fresh command. Keep it fixed until the next pass.
-    ScanAction command(int tick) {
-        if (stop != Stop::none) return ScanAction::land;
+    // Close each pass once, leaving time to plan the next leg.
+    void update(int tick) {
         const int phase = tick - elapsed();
-        if (phase < orbitStart && !passes.empty()) return ScanAction::extend;
-        if (phase < decisionTick) return ScanAction::survey;
+        if (stop != Stop::none || phase < decisionTick) return;
 
         passes.push_back(current);
         constexpr int minimumViewsPerQuarter = 3;
@@ -47,7 +44,6 @@ public:
         }
         current = {};
         quarters = {};
-        return stop == Stop::none ? ScanAction::extend : ScanAction::land;
     }
 
     Stop reason() const { return stop; }

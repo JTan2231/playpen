@@ -13,7 +13,7 @@ struct SurfaceModel {
     double maxHeight = 0;
 };
 
-// The pilot and host each build a map from their own camera poses and RGB frames.
+// The host maps free space from the camera poses and RGB frames used for reconstruction.
 class Navigation {
 public:
     Navigation() = default;
