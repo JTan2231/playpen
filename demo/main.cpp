@@ -168,9 +168,11 @@ int roomReport(const Scenario* preset, bool capture = false) {
     if (room.guided) {
         const auto& search = host.progress();
         const auto& passes = search.history();
+        if (room.apartment) std::puts("Completed a 360 degree survey over the launch pad.");
         for (std::size_t i = 0; i < passes.size(); ++i) {
             const auto& pass = passes[i];
-            if (i) std::printf("Search pass %zu",i);
+            if (room.apartment) std::printf("Search pass %zu%s",i+1,i ? "" : " (baseline)");
+            else if (i) std::printf("Search pass %zu",i);
             else std::printf("Baseline orbit");
             std::printf(" found %d new samples in %d usable keyframes",pass.samples,pass.keyframes);
             if (i+1 == passes.size() && search.reason() == SurveySearch::Stop::insufficient)
@@ -405,6 +407,9 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 room.map.spaces = number;
             } else if (name == "--quad-network") wifi.quadNetwork = number;
             else wifi.hostNetwork = number;
+        } else if (name == "--tour" && room.apartment) {
+            consumed = 1;
+            room.guided = false;
         } else if (name == "--guided" || name == "--noisy") {
             consumed = 1;
             if (name == "--guided") room.guided = true;
@@ -450,8 +455,11 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
     // Choose once per invocation. The same seed and space count reproduce
     // the layout regardless of any camera angle override.
     if (room.apartment) {
-        // A steeper view lets the host see floor through the end doorway.
-        if (room.guided && !seen.count("--camera-angle")) room.cameraAngle = 52;
+        if (seen.count("--tour") && (seen.count("--guided") || seen.count("--min-gain"))) {
+            std::fprintf(stderr,"Use --tour without --guided or --min-gain.\n");
+            return false;
+        }
+        if (!room.guided && !seen.count("--camera-angle")) room.cameraAngle = 40;
     } else {
         if (!seen.count("--seed")) room.map.seed = std::random_device{}();
         if (!seen.count("--camera-angle")) room.cameraAngle = (std::mt19937(~room.map.seed)() % 901) / 10.0;
@@ -524,20 +532,22 @@ int main(int argc, char** argv) try {
               "  --seed N                             Reproduce a random layout and camera angle.\n"
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
               "Options for --scenario apartment only (trash levels from 0 to 100, default 0)\n"
+              "  --tour                               Fly the original scripted tour instead of exploring.\n"
               "  --living-room-trash N                Around the desk and coffee table and on the couch.\n"
               "  --kitchen-trash N                    On the kitchen counters.\n"
               "  --bedroom-trash N                    On the bedroom floor.\n"
               "  --bathroom-trash N                   On the bathroom counter.\n"
               "Options for --scenario room or --scenario apartment (quadcopter only)\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
-              "                                       Apartment defaults to 40 degrees on the tour, 52 with --guided.\n"
+              "                                       Apartment defaults to 52 degrees, or 40 with --tour.\n"
               "  --noisy                              Set camera and IMU noise to level 50 unless overridden.\n"
               "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default clean).\n"
               "  --camera-noise N                     Black and white pixel noise, 1 to 100 (default clean).\n"
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect over TCP loopback (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  Scanning and guided flight need both streams (default camera,imu).\n"
-              "  --guided                             The host plans the flight and sends rotor speeds to the quad.\n"
-              "                                       Orbit once, then explore. Return at the discovery cutoff. No pass limit.\n"
+              "  --guided                             The host plans the flight. Enabled by default in the apartment.\n"
+              "                                       Start with a 360 degree turn in place in the apartment, an orbit in room.\n"
+              "                                       Explore until the discovery cutoff, then return to the pad.\n"
               "                                       Motors stay off if the host is offline or either stream is disabled.\n"
               "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate. Enables guidance.\n"
               "                                       Defaults to %g%% in room and %g%% in apartment.\n"

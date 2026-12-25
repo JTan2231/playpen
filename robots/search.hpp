@@ -7,7 +7,8 @@
 
 namespace robots {
 
-// Compare equal time windows. Only the baseline follows an orbit.
+// Compare equal time windows of moving flight. Turning in place provides
+// floor visibility for navigation but too little parallax for reconstruction.
 class SurveySearch {
 public:
     struct Gain {
@@ -16,7 +17,8 @@ public:
     };
     enum class Stop { none, diminishing, insufficient };
 
-    explicit SurveySearch(double minGain = defaultMinGain) : minGain(minGain) {}
+    explicit SurveySearch(double minGain = defaultMinGain, SurveyStart opening = SurveyStart::orbit)
+        : minGain(minGain), delay(opening == SurveyStart::panorama ? passTicks : 0) {}
 
     // Count a reconstructed keyframe once, at its reference exposure.
     // Reobserving known surfaces is evidence. A missing view isn't.
@@ -55,11 +57,12 @@ public:
 
 private:
     double minGain;
+    int delay;
     Stop stop = Stop::none;
     std::vector<Gain> passes;
     Gain current;
     std::array<int,4> quarters{};
-    int elapsed() const { return int(passes.size())*passTicks; }
+    int elapsed() const { return delay + int(passes.size())*passTicks; }
 };
 
 } // namespace robots

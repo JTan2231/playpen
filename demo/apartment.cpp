@@ -24,7 +24,7 @@ void floorPlan(IndoorLayout& layout) {
         space("BEDROOM", -6,-1.25, 3,7),
         space("BATHROOM", -1.25,2.25, 7,9.75)
     };
-    // The two wide openings line up with the guided flight's baseline orbit.
+    // The living room and kitchen open onto opposite sides of the hall.
     layout.doors = {
         {living,hall,0,1,4.0,3.35},
         {kitchen,hall,0,-1,4.0,3.35},

@@ -18,7 +18,7 @@ struct WifiSettings {
 struct NetworkStats {
     int camera = 0, imu = 0, commands = 0;
     int discovery = 0; // Host telemetry only, never part of the reply.
-    double lastGain = -1; // Relative to the first orbit, when available.
+    double lastGain = -1; // Relative to the first moving pass, when available.
 };
 
 // A publication owns just the selected samples from one capture tick.

@@ -55,6 +55,8 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     if (scene.returning()) return {"RETURN",1 - double(remaining-descent)/scene.returnDuration()};
     const int pass = scene.passes()-1;
     SurveyPhase phase{"BASELINE",double(scene.ticks - orbitStart - pass*passTicks)/passTicks};
+    if (!pass && scene.network->host().route().opening == SurveyStart::panorama)
+        return {"360 SCAN",phase.progress};
     if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d",pass);
     return phase;
 }
@@ -77,8 +79,10 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     const auto& preset = scene.scenario;
     if (preset) {
         const char* title = preset->title;
-        if (preset->room && preset->room->guided)
-            title = preset->room->apartment ? "APARTMENT SURVEY" : "ROOM SURVEY";
+        if (preset->room && preset->room->apartment && !preset->room->guided)
+            title = "APARTMENT TOUR";
+        else if (preset->room && preset->room->guided && !preset->room->apartment)
+            title = "ROOM SURVEY";
         text(image,236,24,title,light);
         if (preset->hasFault()) {
             rect(604,26,11,11,0xb8cbff);

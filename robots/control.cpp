@@ -115,7 +115,8 @@ void SurveyRoute::planReturn(int tick, const Navigation& map, int cameraPeriod) 
         // limits even on long shortcuts. Finish on a camera exposure tick.
         const double distance = length(trail[next]-p);
         int span = std::max(legTicks,int(std::ceil(distance*legTicks/maxStep)));
-        if (!next) span = inSurvey(p) ? returnTicks : std::max(returnTicks,span);
+        if (!next) span = opening == SurveyStart::orbit && inSurvey(p)
+                        ? returnTicks : std::max(returnTicks,span);
         const int arrival = home.back().tick + span;
         const int exposure = ((arrival+cameraPeriod-1)/cameraPeriod)*cameraPeriod;
         home.push_back({exposure,{trail[next],next ? from.yaw : 0}});
@@ -131,14 +132,15 @@ void SurveyRoute::nextLeg(int tick, std::optional<Viewpoint> goal, const Navigat
     from = to;
     if (goal) {
         Vec3 p = goal->position;
-        if (map.empty()) {
+        if (opening == SurveyStart::orbit && map.empty()) {
             for (int i = 0; i < 3; ++i) p[i] = std::clamp(p[i],surveyMin[i],surveyMax[i]);
         }
         const Vec3 step = p-from.position;
         const double distance = length(step);
         if (distance > maxStep) p = from.position + (maxStep/distance)*step;
         const double turn = std::remainder(goal->yaw-from.yaw,2*pi);
-        if (std::isfinite(turn) && std::isfinite(distance) && map.clear(from.position,p)) {
+        if (std::isfinite(turn) && std::isfinite(distance) && (distance > 0 || turn != 0) &&
+            map.clear(from.position,p)) {
             if (boundary == descentTick()) ++passes;
             trail.push_back(from.position);
             to = {p,from.yaw + std::clamp(turn,-maxTurn,maxTurn)};
@@ -153,6 +155,11 @@ void SurveyRoute::nextLeg(int tick, std::optional<Viewpoint> goal, const Navigat
 }
 
 std::optional<Target> SurveyRoute::target(int tick, const FlightPlan& plan) const {
+    if (opening == SurveyStart::panorama && tick >= orbitStart && tick < orbitEnd) {
+        constexpr Vec3 hover{0,0,roomHeight};
+        return transit(double(tick-orbitStart)/tickRate, {0,hover,0},
+                       {double(passTicks)/tickRate,hover,2*pi});
+    }
     if (tick < orbitEnd) return plan.trajectory(double(tick)/tickRate);
     if (tick >= descentTick())
         return plan.trajectory(double(tick-descentTick()+orbitEnd)/tickRate);

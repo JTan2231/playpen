@@ -7,12 +7,14 @@ namespace robots {
 
 inline constexpr double defaultMinGain = 0.05;
 
+enum class SurveyStart { orbit, panorama };
+
 constexpr double roomRadiusX = 4.5, roomRadiusY = 1.25, roomHeight = 2.0;
 constexpr int orbitStart = ticksAt(3200), orbitEnd = ticksAt(20000);
 constexpr int passTicks = orbitEnd - orbitStart, decisionTick = ticksAt(19000);
 constexpr int legTicks = passTicks/6, returnTicks = 6*tickRate;
 
-// Only the baseline corridor is known clear before any observations.
+// Only an orbit flight has a known clear corridor before any observations.
 constexpr sim::Vec3 surveyMin{-0.8,-roomRadiusY,roomHeight};
 constexpr sim::Vec3 surveyMax{2*roomRadiusX+0.8,roomRadiusY,roomHeight+1};
 inline bool inSurvey(sim::Vec3 p) {

@@ -2,6 +2,7 @@
 #include "../demo/routes.hpp"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string_view>
@@ -42,11 +43,10 @@ static void layout(const Scene& scene) {
     }
     assert(solid({rooms[1].half.x-wallThickness/2,5,1}));
 
-    // The guided orbit and launch column stay clear even at full rotor width.
+    // The main corridor and launch column stay clear even at full rotor width.
     using namespace robots;
     const Box orbit{roomPad+(surveyMin+surveyMax)/2,(surveyMax-surveyMin)/2+Vec3{0.52,0.52,0.18}};
-    // The host can turn while crossing back from the kitchen just
-    // outside the orbit. Check the diagonal of the yawed chassis too.
+    // Check the diagonal of the yawed chassis at the kitchen entrance too.
     const double radius = length(scene.drone().half);
     const Box approach{{rooms[1].half.x,1.41,roomHeight},{radius,radius,0.18}};
     for (const auto& box : boxes) {
@@ -167,33 +167,91 @@ static void trashLevels(const Scene& clean) {
     assert(clutter({1.56,9.16,0.94},{0.425,0.37,0.01})); // Vanity
 }
 
-int main() {
-    const auto* preset = findScenario("apartment");
-    assert(preset && preset->room && !preset->hasFault());
-    Scene scene(preset);
-    assert(!scene.hasRover() && scene.network && !scene.guided());
+static void clearance(const Scene& scene) {
+    const auto& body = scene.drone();
+    const auto up = body.orientation.rotate({0,0,1});
+    // Include the corners of the collision body at every yaw angle.
+    const double radius = length(body.half);
+    const double height = robots::Quadcopter::halfHeight + radius*std::hypot(up.x,up.y);
+    const Box sweep{body.position,{radius,radius,height}};
+    for (std::size_t i = scene.indoor.spaces.size(); i < scene.world.obstacles.size(); ++i)
+        assert(!intersects(scene.world.obstacles[i],sweep));
+}
+
+static void landed(const Scene& scene) {
+    assert(scene.spacesVisited() == scene.indoor.spaces.size());
+    assert(length(scene.drone().position-roomStart) < 0.05 && length(scene.drone().velocity) < 0.01);
+    assert(scene.network->host().discovery().total() > 0);
+}
+
+static void guidedSurvey(const Scenario& preset) {
+    using namespace robots;
+    Scene scene(&preset);
+    assert(!scene.hasRover() && scene.network && scene.guided());
     layout(scene);
     appearance(scene);
     trashLevels(scene);
 
+    const auto& network = *scene.network;
+    const auto& host = network.host();
+    const auto& route = host.route();
+    double turn = 0;
+    Vec3 previous;
+    while (scene.ticks < scene.endTick()) {
+        clearance(scene);
+        assert(network.command() && network.command()->tick == scene.ticks);
+        assert(scene.quad.nodes.motors == network.command()->value);
+        if (scene.ticks <= orbitEnd) {
+            const auto p = scene.drone().position-roomPad;
+            assert(std::hypot(p.x,p.y) < 0.05);
+            if (scene.ticks >= orbitStart) {
+                assert(std::abs(p.z-roomHeight) < 0.1);
+                // Accumulate signed yaw so a stationary heading or a partial
+                // turn followed by a reversal cannot pass as a full survey.
+                const auto front = scene.drone().orientation.rotate({1,0,0});
+                if (scene.ticks > orbitStart)
+                    turn += std::atan2(cross(previous,front).z,previous.x*front.x+previous.y*front.y);
+                previous = front;
+            }
+            assert(host.progress().history().empty() && !scene.returning());
+            if (scene.ticks < orbitEnd) {
+                assert(!route.planning(scene.ticks));
+                assert(length(route.to.position-Viewpoint{}.position) < 1e-9);
+            } else {
+                assert(std::abs(std::abs(turn)-2*sim::pi) < 0.05);
+                assert(std::hypot(route.to.position.x,route.to.position.y) > 0.05);
+            }
+        }
+        scene.step();
+    }
+    assert(scene.returning() && !scene.blocked());
+    const auto& passes = host.progress().history();
+    assert(!passes.empty() && passes.front().samples > 0);
+    landed(scene);
+}
+
+static void scriptedTour(Scenario preset) {
+    preset.room->guided = false;
+    preset.room->cameraAngle = 40;
+    Scene scene(&preset);
+    assert(!scene.hasRover() && scene.network && !scene.guided());
     std::vector<std::string_view> visits;
     while (scene.ticks < scene.endTick()) {
-        const auto& body = scene.drone();
-        const auto up = body.orientation.rotate({0,0,1});
-        // Include the corners of the collision body at every yaw angle.
-        const double radius = length(body.half);
-        const double height = robots::Quadcopter::halfHeight + radius*std::hypot(up.x,up.y);
-        const Box sweep{body.position,{radius,radius,height}};
-        for (std::size_t i = scene.indoor.spaces.size(); i < scene.world.obstacles.size(); ++i)
-            assert(!intersects(scene.world.obstacles[i],sweep));
+        clearance(scene);
         const auto name = scene.indoor.spaces[scene.currentSpace].name;
         if (visits.empty() || visits.back() != name) visits.emplace_back(name);
         scene.step();
     }
     const std::vector<std::string_view> expected{"LIVING ROOM","HALLWAY","KITCHEN","HALLWAY",
                                                 "BEDROOM","HALLWAY","BATHROOM","HALLWAY","LIVING ROOM"};
-    assert(visits == expected && scene.spacesVisited() == 5);
-    assert(length(scene.drone().position-roomStart) < 0.05 && length(scene.drone().velocity) < 0.01);
-    assert(scene.network->host().discovery().total() > 0);
-    std::puts("Apartment layout and tour tests passed");
+    assert(visits == expected);
+    landed(scene);
+}
+
+int main() {
+    const auto* preset = findScenario("apartment");
+    assert(preset && preset->room && !preset->hasFault());
+    guidedSurvey(*preset);
+    scriptedTour(*preset);
+    std::puts("Apartment layout, guided survey and tour tests passed");
 }

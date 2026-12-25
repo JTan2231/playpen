@@ -25,8 +25,9 @@ struct Room {
 inline constexpr Room apartmentPreset = [] {
     Room room;
     room.apartment = true;
-    room.cameraAngle = 40;
-    // The tiled floors keep yielding matches long after the first tour.
+    room.guided = true;
+    room.cameraAngle = 52; // See the floor through the end doorway.
+    // The tiled floors keep yielding matches long after the first pass.
     room.minGain = 0.8;
     return room;
 }();
@@ -82,7 +83,7 @@ inline constexpr Scenario scenarios[] = {
     sensorCase("dropout", "SENSORS OFF FOR 400 MS", SensorFault::offline, outage, ticksAt(400)),
     sensorCase("offline", "SENSORS OFFLINE", SensorFault::offline, outage),
     {"room", "ROOM CIRCUIT", 0, 1, 0, 0, 0, SensorFault::none, Room{}},
-    {"apartment", "APARTMENT TOUR", 0, 1, 0, 0, 0, SensorFault::none, apartmentPreset}
+    {"apartment", "APARTMENT SURVEY", 0, 1, 0, 0, 0, SensorFault::none, apartmentPreset}
 };
 
 inline const Scenario* findScenario(const char* id) {

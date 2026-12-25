@@ -74,9 +74,11 @@ void Navigation::observe(Vec3 origin, sim::Quat view, const RgbFrame& image) {
             }
             if (cells.empty()) {
                 cells.resize(width*width);
-                // The baseline survey corridor already allows rotor clearance.
-                const int left = int(surveyMin.x/cell)-margin, right = int(surveyMax.x/cell)+margin;
-                for (int row = int(surveyMin.y/cell)-margin; row <= int(surveyMax.y/cell)+margin; ++row)
+                // Only the launch footprint is known clear for a panorama.
+                const int left = (knownCorridor ? int(surveyMin.x/cell) : 0)-margin;
+                const int right = (knownCorridor ? int(surveyMax.x/cell) : 0)+margin;
+                const int half = (knownCorridor ? int(surveyMax.y/cell) : 0)+margin;
+                for (int row = -half; row <= half; ++row)
                     std::fill_n(&cells[center+row*width+left],right-left+1,open);
             }
             const Vec3 d = target-origin;
@@ -96,14 +98,26 @@ bool Navigation::fits(int i) const {
 }
 
 bool Navigation::clear(Vec3 a, Vec3 b) const {
-    if (inSurvey(a) && inSurvey(b)) return true;
+    if (knownCorridor && inSurvey(a) && inSurvey(b)) return true;
     if (cells.empty()) return false;
     for (auto p : {a,b})
         if (std::abs(p.x) > reach || std::abs(p.y) > reach ||
             std::abs(p.z-roomHeight) > 1e-6) return false;
     const int n = std::max(1,int(std::ceil(length(b-a)/(cell/2))));
-    for (int i = 0; i <= n; ++i)
-        if (!fits(index(a+(b-a)*(double(i)/n)))) return false;
+    for (int i = 0; i <= n; ++i) {
+        const auto p = a+(b-a)*(double(i)/n);
+        if (knownCorridor) {
+            if (!fits(index(p))) return false;
+            continue;
+        }
+        // With only camera-derived clearance, round the footprint outwards
+        // on both axes so diagonal shortcuts don't clip doorway corners.
+        const int left = int(std::floor(p.x/cell)), right = int(std::ceil(p.x/cell));
+        const int bottom = int(std::floor(p.y/cell)), top = int(std::ceil(p.y/cell));
+        for (int y = bottom; y <= top; ++y)
+            for (int x = left; x <= right; ++x)
+                if (!fits(center + y*width + x)) return false;
+    }
     return true;
 }
 

@@ -216,8 +216,8 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
 }
 
 // On large floor plans the quad can be just a few pixels across.
-void highlightDrone(Color* image, const Raster& r, Vec3 position, Panel panel) {
-    const Vec3 p = r.project(position);
+void highlightDrone(Color* image, const Raster& r, const Body& drone, Panel panel) {
+    const Vec3 p = r.project(drone.position);
     const double ratio = double(panel.w)/overview.w;
     const int x = panel.x + std::lround((p.x/2-overview.x)*ratio);
     const int y = panel.y + std::lround((p.y/2-overview.y)*ratio);
@@ -229,6 +229,21 @@ void highlightDrone(Color* image, const Raster& r, Vec3 position, Panel panel) {
             const bool line = (i == 0 && j >= 0 && j < 6) || (j == 0 && i >= 0 && i < 6);
             image[(y+sy*(radius-j))*width + x+sx*(radius-i)] = line ? 0x36edd9 : 0x142637;
         }
+    }
+
+    // Project the nose onto the floor plan so a turn in place is visible
+    // even when the plan is in the small inset.
+    Vec3 nose = drone.orientation.rotate({1,0,0});
+    nose.z = 0;
+    const auto d = r.project(drone.position+nose)-p;
+    const auto dir = normalized(Vec3{d.x,d.y,0});
+    const int cx = x + std::lround((radius+6)*dir.x);
+    const int cy = y + std::lround((radius+6)*dir.y);
+    if (cx < panel.x+7 || cx >= panel.x+panel.w-7 || cy < panel.y+7 || cy >= panel.y+panel.h-7) return;
+    for (int j = -7; j <= 7; ++j) for (int i = -7; i <= 7; ++i) {
+        const double along = i*dir.x+j*dir.y, across = std::abs(i*dir.y-j*dir.x);
+        const double edge = std::max(-3-along,0.5*along+across-2.5);
+        if (edge < 1) image[(cy+j)*width+cx+i] = edge < 0 ? 0x36edd9 : 0x142637;
     }
 }
 
@@ -355,7 +370,7 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
     });
     if (scene.scenario && scene.scenario->room) indoorViews(scene);
     if (!scene.hasRover())
-        highlightDrone(pixels.data(),raster,scene.drone().position,expanded ? inset : overview);
+        highlightDrone(pixels.data(),raster,scene.drone(),expanded ? inset : overview);
     telemetry(pixels.data(),scene,expanded,scanCount);
     return pixels.data();
 }

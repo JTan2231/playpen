@@ -106,6 +106,37 @@ static void pairing() {
     assert(host.frames() == 1);
 }
 
+static void panorama() {
+    auto plan = hover;
+    plan.opening = SurveyStart::panorama;
+    plan.surfaces.floor = {0x808080};
+    for (bool visible : {false,true}) {
+        ScanNode host(SensorConfig{quadCameraMount(52)},plan);
+        auto capture = [&](int tick, double acceleration = 0) {
+            QuadPacket packet{Sample<ImuReading>{tick,{{0,0,9.81+acceleration},{}}},
+                              Sample<RgbFrame>{tick,{}}};
+            // Only the final frame can reveal a way forward.
+            if (visible && tick == orbitEnd) {
+                auto& pixels = packet.image->value.pixels;
+                std::fill(pixels.begin(),pixels.end(),0x80);
+            }
+            assert(host.receive(packet));
+        };
+        // Two one-second IMU intervals bring the estimate to a hover.
+        const double rise = roomHeight-localStart.z;
+        capture(0);
+        capture(tickRate,rise);
+        capture(2*tickRate,-rise);
+        capture(orbitEnd-framePeriod);
+        capture(orbitEnd);
+        const auto& route = host.route();
+        assert(host.progress().history().empty());
+        assert(route.blocked == !visible);
+        if (visible) assert(route.to.position.x > 0 && route.passes == 2);
+        else assert(route.descentTick() == orbitEnd && route.passes == 1);
+    }
+}
+
 static void searchDecisions() {
     // Synthetic keyframes span all four quarters of the survey.
     auto pass = [](SurveySearch& search, int index, int views, int gain) {
@@ -269,6 +300,7 @@ int main() {
     routing({7,7,false,true},false,true);
     routing({7,7,false,false},false,false);
     pairing();
+    panorama();
     transfer();
     roundTrip();
     searchDecisions();

@@ -59,6 +59,7 @@ struct FlightPlan {
     Marking pad;
     std::function<std::optional<Target>(double)> trajectory;
     SurfaceModel surfaces{};
+    SurveyStart opening = SurveyStart::orbit;
 };
 
 // Room flights use the launch marker as their origin.
@@ -73,8 +74,11 @@ struct Pilot {
                const CameraMount& lens, const std::optional<Target>& target);
 };
 
-// The host inserts survey legs between the baseline orbit and descent.
+// The host inserts survey legs between the opening survey and descent.
 struct SurveyRoute {
+    SurveyRoute(SurveyStart opening = SurveyStart::orbit) : opening(opening) {}
+
+    SurveyStart opening;
     Viewpoint from, to;
     int passes = 1, returnStart = -1;
     bool blocked = false;
@@ -83,7 +87,11 @@ struct SurveyRoute {
         return home.empty() ? orbitEnd + (passes-1)*passTicks : home.back().tick;
     }
     bool legDue(int tick) const { return !finished && tick >= boundary; }
-    bool planning(int tick) const { return !finished && tick > boundary - tickRate/2; }
+    bool planning(int tick) const {
+        // Use the entire panorama before choosing the first destination.
+        if (opening == SurveyStart::panorama && tick < orbitEnd) return false;
+        return !finished && tick > boundary - tickRate/2;
+    }
     void nextLeg(int tick, std::optional<Viewpoint> goal, const Navigation& map, int cameraPeriod);
     std::optional<Target> target(int tick, const FlightPlan& plan) const;
 

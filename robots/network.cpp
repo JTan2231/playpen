@@ -10,8 +10,8 @@ ScanNode::ScanNode(CameraMount lens, const SurfaceModel& surfaces)
     : scan(lens,surfaces), lens(lens) {}
 
 ScanNode::ScanNode(const SensorConfig& sensors, FlightPlan plan, double minGain)
-    : scan(sensors.lens,plan.surfaces), lens(sensors.lens), cameraPeriod(sensors.cameraPeriod),
-      pilot(Pilot{std::move(plan)}), search(minGain) {}
+    : scan(sensors.lens,plan.surfaces,plan.opening), lens(sensors.lens), cameraPeriod(sensors.cameraPeriod),
+      pilot(Pilot{std::move(plan)}), survey(pilot->plan.opening), search(minGain,pilot->plan.opening) {}
 
 std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
@@ -28,11 +28,13 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
 
     if (keyframe) search.observe(*keyframe,scan.discovery().learned());
     search.update(tick);
-    // Pick the next view on approach, while there is still parallax.
+    // Pick a view on approach or, after a panorama, from the completed scan.
     // Check the route against the latest map again when the leg starts.
-    if (image && !next && survey.planning(tick) && search.reason() == SurveySearch::Stop::none)
+    const bool due = survey.legDue(tick);
+    if ((image || due) && !next && survey.planning(tick) &&
+        search.reason() == SurveySearch::Stop::none)
         next = scan.nextView(survey.to);
-    if (survey.legDue(tick)) {
+    if (due) {
         survey.nextLeg(tick,next,scan.map(),cameraPeriod);
         next.reset();
     }

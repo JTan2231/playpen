@@ -15,8 +15,9 @@ namespace robots {
 // calibration and delivered sensor samples.
 class RoomScan {
 public:
-    explicit RoomScan(CameraMount lens, const SurfaceModel& surfaces = {})
-        : lens(lens), navigation(surfaces) {}
+    explicit RoomScan(CameraMount lens, const SurfaceModel& surfaces = {},
+                      SurveyStart opening = SurveyStart::orbit)
+        : lens(lens), navigation(surfaces,opening) {}
     // Return the timestamp of a newly reconstructed, usable keyframe.
     std::optional<int> read(const Sample<ImuReading>& motion,
                             const Sample<RgbFrame>* image);

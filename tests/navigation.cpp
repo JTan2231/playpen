@@ -93,6 +93,18 @@ static void fieldOfView() {
     assert(!nav.clear(start,east));
     nav.observe(start,turn*down,image);
     assert(nav.clear(start,east) && nav.clear(start,north));
+
+    // A panorama starts without the orbit's known corridor. Even the
+    // first metre ahead of the pad needs an observation with room to fly.
+    Navigation panorama(indoorSurfaces,SurveyStart::panorama);
+    const Vec3 pad = Viewpoint{}.position, ahead{1.125,0,roomHeight};
+    assert(!panorama.clear(pad,ahead));
+    panorama.observe(pad,down,image);
+    assert(!panorama.clear(pad,ahead));
+    panorama.observe(pad,turn*down,image);
+    assert(panorama.clear(pad,ahead));
+    assert(!panorama.clear(pad,{4,0,roomHeight}));
+    assert(!panorama.clear(pad,{0,0,roomHeight+0.5}));
 }
 
 static void discoveryPriority() {

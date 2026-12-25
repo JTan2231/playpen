@@ -16,7 +16,8 @@ Setup setupFor(const Scenario* scenario, bool cameraOnly) {
         if (room.apartment) {
             map = [trash = room.trash] { return apartmentMap(trash); };
             plan.surfaces = apartmentSurfaces();
-            if (!room.guided) plan.trajectory = apartmentTour;
+            if (room.guided) plan.opening = SurveyStart::panorama;
+            else plan.trajectory = apartmentTour;
         }
         auto build = [sensors, plan, guided = room.guided](const CameraAppearance& appearance) {
             if (guided) return makeGuidedQuadcopter(sensors, appearance);
