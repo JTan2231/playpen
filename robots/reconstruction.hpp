@@ -48,6 +48,7 @@ private:
     };
     CameraMount lens;
     Estimate local;
+    sim::Vec3 accelerationBias;
     MapFrame frame;
     int frameCount = 0;
     std::deque<Exposure> views;

@@ -1,4 +1,5 @@
 #include "reconstruction.hpp"
+#include "vehicles.hpp"
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -183,7 +184,26 @@ Estimate MapFrame::apply(Estimate local) const {
 
 std::optional<RoomScan::Keyframe> RoomScan::read(const Sample<ImuReading>& motion,
                                                 const Sample<RgbFrame>* image) {
+    const auto up = local.orientation.rotate({0,0,1});
+    const auto v = local.velocity;
+    const double dt = double(motion.tick-local.tick)/tickRate;
     local.update(motion);
+    // Thrust acts along body Z at the start of the IMU interval. The
+    // remaining specific force measures drag and constrains horizontal
+    // velocity even when the map has no nearby landmarks.
+    if (dt > 0 && local.position.z > 0.3) {
+        const auto residual = local.orientation.rotate(motion.value.specificForce)
+                            + (Quadcopter::drag/Quadcopter::mass)*length(v)*v;
+        auto lateral = residual-dot(residual,up)*up;
+        lateral.z = 0;
+        // Correct speed and learn the slowly varying acceleration error.
+        // Drag is unreliable near hover and during contact impulses.
+        if (length(v) > 0.3 && length(lateral) < 0.2) {
+            accelerationBias += 0.6*dt*lateral;
+            local.velocity -= 4*dt*lateral;
+        }
+        local.velocity -= dt*accelerationBias;
+    }
     if (!image || image->tick != motion.tick) return std::nullopt;
     if (image->tick <= local.frameTick || image->tick != local.tick) return std::nullopt;
     local.frameTick = image->tick;
@@ -272,7 +292,20 @@ RoomScan::Keyframe RoomScan::reconstruct() {
     // Register against earlier keyframes only. Correct the buffered
     // reference and current odometry by the same rigid motion. The map,
     // flown path and home coordinates stay anchored to launch.
-    const Correction correction = live.align(origin,observations);
+    Correction correction = live.align(origin,observations);
+    // The launch floor defines zero height. Use the median of nearly
+    // horizontal samples near that plane to limit vertical drift.
+    std::vector<double> heights;
+    for (const auto& obs : observations) {
+        const auto& s = obs.surface;
+        if (obs.coarse && s.normal.z > 0.99 && std::abs(s.point.z) < 0.25)
+            heights.push_back(s.point.z);
+    }
+    if (heights.size() >= 100) {
+        auto median = heights.begin() + heights.size()/2;
+        std::nth_element(heights.begin(),median,heights.end());
+        correction.shift.z = std::clamp(-0.2 * *median,-0.015,0.015);
+    }
     const Quat turn = Quat::axisAngle({0,0,1},correction.yaw);
     Keyframe result{ref.tick,origin+correction.shift,turn*predicted*ref.rotation,{}};
     frame.offset = result.origin + turn.rotate(frame.offset-origin);

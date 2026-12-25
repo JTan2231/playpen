@@ -29,6 +29,7 @@ struct Rover {
 
 struct Quadcopter {
     static constexpr double mass = 1.3, halfHeight = 0.095;
+    static constexpr double drag = 0.12;
     static constexpr double arm = 0.24, propRadius = 0.18, maxSpeed = 830;
     static constexpr double thrustCoeff = 1.4e-5, reactionArm = 0.018;
     Motors speed{}, angle{};

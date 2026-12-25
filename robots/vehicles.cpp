@@ -88,7 +88,7 @@ void Quadcopter::fly(Body& b, const Motors& targetSpeed, double dt) {
         b.applyForce(thrust * up, b.localToWorld(mount(i)));
         b.applyTorque((-spin(i) * reactionArm * thrust) * up);
     }
-    b.applyForce(-0.12 * length(b.velocity) * b.velocity);
+    b.applyForce(-drag * length(b.velocity) * b.velocity);
     b.applyTorque(-0.035 * b.omega);
 }
 
