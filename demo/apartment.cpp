@@ -1,7 +1,9 @@
 #include "maps.hpp"
+#include "font.hpp"
 #include "paint.hpp"
 #include <initializer_list>
 #include <random>
+#include <string_view>
 #include <utility>
 
 namespace demo {
@@ -38,6 +40,8 @@ constexpr Color walnut = 0x875134, wood = 0xd78746, ink = 0x253348, cream = 0xff
 constexpr Color sea = 0x318588, mint = 0x69bcad, gold = 0xffb341, blue = 0x5073a3;
 constexpr Color kraft = 0xc18b55, cardboard = 0xe2b47a, tape = 0xf6d796;
 constexpr Color charcoal = 0x29303f, slate = 0x465872, plastic = 0xc3d3e0;
+// Wall paint must stay distinct from the floor and furniture colors used for navigation.
+constexpr Color wallpaper = 0xf1e4ce, frame = 0x814e3a, paper = 0xfffdf5;
 
 Color floorColor(std::size_t room, double x, double y) {
     if (room == hall) {
@@ -71,16 +75,71 @@ Color floorColor(std::size_t room, double x, double y) {
     return room == living ? padPaint(x,y,roomPad,c) : c;
 }
 
-Color wallColor(const Wall& wall, int axis, Vec3 p, Vec3 h) {
-    const double z = p.z+h.z;
+Color calendar(double x, double y) {
+    constexpr Color red = 0xd84a3e, graphite = 0x34445a;
+    // Sample the same 5x7 type as the HUD, centered on each label.
+    auto printed = [](std::string_view label, double x, double y) {
+        const double u = x+3*label.size()-0.5, v = y+3.5;
+        if (u < 0 || u >= 6*label.size() || v < 0 || v >= 7) return false;
+        const int col = int(u)%6;
+        return col < 5 && (glyph(label[int(u)/6])[col] & (1 << int(v)));
+    };
+    if (y > 0.25 && std::abs(std::abs(x)-0.25) < 0.025) return graphite;
+    if (y > 0.32) return wallpaper;
+    if (y > 0.16) return printed("DEC",x/0.015,(0.24-y)/0.015) ? paper : red;
+    if (std::abs(x) > 0.39 || y < -0.34) return graphite;
+
+    // December 2026 starts on a Tuesday in a Monday-first grid.
+    const double u = x/0.1+3.5, v = (0.13-y)/0.09;
+    const int day = 7*int(v)+int(u);
+    if (u < 0 || u >= 7 || v < 0 || v >= 5 || day < 1 || day > 31) return paper;
+    const double dx = u-int(u)-0.5, dy = v-int(v)-0.5;
+    const char digits[] = {char('0'+day/10),char('0'+day%10)};
+    std::string_view label(digits,2);
+    if (day < 10) label.remove_prefix(1);
+    const bool number = printed(label,dx*15,dy*11);
+    if (day == 25 && dx*dx+dy*dy < 0.23) return number ? paper : red;
+    return number ? (int(u) == 6 ? red : graphite) : paper;
+}
+
+Color planet(double x, double y) {
+    // Tilt the rings and hide their far side behind the planet.
+    const double v = y-0.4*x, ring = x*x+10*v*v;
+    const bool disk = x*x+y*y < 0.25;
+    if ((!disk || v < 0) && ring > 0.41 && ring < 0.62) return 0xffedb2;
+    if (disk) return v > 0.12 ? 0xffc354 : v > -0.16 ? 0xff8d40 : 0xda5045;
+    if (std::abs(x+0.53)+std::abs(y-0.64) < 0.09 ||
+        std::abs(x-0.34)+std::abs(y-0.88) < 0.06 ||
+        std::abs(x-0.55)+std::abs(y+0.58) < 0.08) return paper;
+    return y < -0.78-0.35*x*x ? 0x427e9d : 0x222e56;
+}
+
+Color sailboat(double x, double y) {
+    // Two sails against the sunset, with the hull just below the horizon.
+    if (y > -0.29 && y < 0.66 && std::abs(x+0.18) < 0.018) return 0x30304a;
+    if (y > -0.22 && ((x < -0.22 && y < 0.58+1.8*(x+0.22)) ||
+                      (x > -0.14 && y < 0.38-1.3*(x+0.14)))) return paper;
+    if (y > -0.48 && y < -0.29 && std::abs(x+0.18) < 0.81+y) return 0x30304a;
+    if (y < -0.38) {
+        if (std::abs(x-0.4) < 0.31+0.24*y && y < -0.49 && y > -0.96 &&
+            std::abs(y/0.14-std::round(y/0.14)) < 0.27) return 0xffcf76;
+        return y < -0.8+0.12*x ? 0x235c71 : 0x389b9c;
+    }
+    return std::hypot(x-0.4,y-0.57) < 0.3 ? 0xffdf83 : 0xee775a;
+}
+
+Color wallColor(const Wall& wall, const Space& room, int axis, Vec3 p, Vec3 h) {
+    // Measure from the ceiling so the pattern stays level over doorways.
+    const double z = 2*room.half.z-h.z+p.z;
+    const bool facingY = wall.axis == 1 && axis == 1 && wall.sign*p.y < 0;
     if (wall.space == bathroom) {
         // A framed mirror above the vanity and glazed wall tiles.
         const double edge = std::max(std::abs(p.x-1.06),0.74*std::abs(z-1.72));
-        if (axis == 1 && wall.sign > 0 && edge < 0.43) return edge < 0.38 ? 0xb2d9e6 : 0x436779;
+        if (facingY && wall.sign > 0 && edge < 0.43) return edge < 0.38 ? 0xb2d9e6 : 0x436779;
         const double u = p[1-axis]/0.4, v = z/0.4;
         return u-std::floor(u) < 0.04 || v-std::floor(v) < 0.04 ? 0xeafaf6 : 0xa5d4cb;
     }
-    if (axis == 1 && wall.sign > 0 && wall.space == kitchen) {
+    if (facingY && wall.sign > 0 && wall.space == kitchen) {
         // Four window panes above the counter.
         const double x = std::abs(p.x), y = std::abs(z-2.02);
         if (x < 1.34 && y < 0.78) {
@@ -88,17 +147,43 @@ Color wallColor(const Wall& wall, int axis, Vec3 p, Vec3 h) {
             return z < 1.55+0.20*x ? 0x699e96 : 0x99d7ed;
         }
     }
-    if (axis == 1 && wall.sign > 0 && (wall.space == bedroom || wall.space == living)) {
+    if (facingY && wall.sign > 0 && (wall.space == bedroom || wall.space == living)) {
         // Landscape print above the headboard or sofa.
-        const double x = p.x + (wall.space == bedroom ? 0.525 : 1.075), y = z-1.98;
+        const double x = p.x+room.center.x+(wall.space == bedroom ? 4.15 : 5.2), y = z-1.98;
         if (std::abs(x) < 1.07 && std::abs(y) < 0.59) {
-            if (std::abs(x) > 1 || std::abs(y) > 0.52) return 0x814e3a;
+            if (std::abs(x) > 1 || std::abs(y) > 0.52) return frame;
             if (y < -0.13+0.29*std::abs(x-0.23)) return 0x458987;
             return std::hypot(x-0.44,y-0.24) < 0.19 ? 0xf99a38 : 0xffdfb7;
         }
     }
+    // On the shared partition, measure rightward from the desk or bench.
+    const bool desk = wall.space == living && wall.sign > 0;
+    if (facingY && (desk || (wall.space == bedroom && wall.sign < 0))) {
+        const double x = wall.sign*(p.x+room.center.x+(desk ? 2.55 : 4.15));
+        if (desk && std::abs(x+0.84) < 0.4 && std::abs(z-1.78) < 0.35)
+            return calendar(x+0.84,z-1.78);
+        const double size = desk ? 0.38 : 0.52;
+        const double u = (x-(desk ? 0.71 : 0))/size, v = (z-1.94)/size;
+        const double edge = std::min(1-std::abs(u),1.35-std::abs(v));
+        if (edge > 0) {
+            if (edge < 0.06) return frame;
+            if (edge < 0.14) return paper;
+            return desk ? planet(u,v) : sailboat(u,v);
+        }
+    }
     if (z < 0.16 || (z > 1.04 && z < 1.11)) return 0xfff7e7;
-    return z < 1.04 ? 0x9eb7b3 : 0xf1e4ce;
+    if (wall.space == living || wall.space == bedroom) {
+        // Beaded panels below the rail and staggered diamonds above.
+        const double u = p[1-axis]/0.32;
+        if (z < 1.04) {
+            const double seam = u-std::round(u);
+            if (std::abs(seam) < 0.05) return seam < 0 ? 0x839f9b : 0xb9cfca;
+        } else {
+            const double v = (z-1.26)/0.28, x = u-0.5*std::round(v);
+            if (std::abs(x-std::round(x))+std::abs(v-std::round(v)) < 0.12) return 0xe3d1b6;
+        }
+    }
+    return z < 1.04 ? 0x9eb7b3 : wallpaper;
 }
 
 // Small surface details stay on a single collision shape, even for the keys.
@@ -173,7 +258,7 @@ struct Furniture {
         finishes.push_back({color,detail});
     }
 
-    void table(double x, double y, double w, double d, double h) {
+    void woodBase(double x, double y, double w, double d, double h) {
         for (int a : {-1,1}) for (int b : {-1,1})
             add({x+a*(w/2-0.09),y+b*(d/2-0.09),0},{0.08,0.08,h-0.08},walnut);
         add({x,y,h-0.08},{w,d,0.08},wood);
@@ -190,12 +275,12 @@ struct Furniture {
             add({-5.2+1.27*sign,2.35,0.29},{0.22,0.98,0.4},sea);
             add({-5.2+0.93*sign,2.43,0.47},{0.4,0.22,0.38},sign < 0 ? gold : cream);
         }
-        table(-5.2,1.29,1.42,0.58,0.43);
+        woodBase(-5.2,1.29,1.42,0.58,0.43);
         add({-5.51,1.3,0.43},{0.34,0.24,0.04},ink);
         add({-5.51,1.3,0.47},{0.32,0.22,0.03},cream);
 
         // Workstation, keyboard, mouse and swivel chair facing the monitor.
-        table(-2.55,2.44,1.92,0.8,0.76);
+        woodBase(-2.55,2.44,1.92,0.8,0.76);
         add({-2.55,2.65,0.76},{0.11,0.10,0.13},ink);
         add({-2.55,2.65,0.89},{0.89,0.07,0.50},ink,Detail::monitor);
         add({-2.55,2.24,0.76},{0.54,0.2,0.035},ink,Detail::keyboard);
@@ -252,6 +337,17 @@ struct Furniture {
             add({-4.15+1.35*sign,6.42,0.55},{0.12,0.12,0.25},walnut);
             add({-4.15+1.35*sign,6.42,0.8},{0.31,0.31,0.25},gold);
         }
+
+        // Cushioned bench and a slat-back chair facing the foot of the bed.
+        woodBase(-4.15,3.4,1.62,0.46,0.37);
+        for (int sign : {-1,1})
+            add({-4.15+sign*0.4,3.4,0.37},{0.78,0.44,0.12},sea);
+        woodBase(-2.58,3.47,0.62,0.60,0.38);
+        add({-2.58,3.53,0.38},{0.58,0.44,0.11},gold);
+        for (int sign : {-1,1})
+            add({-2.58+sign*0.22,3.26,0.38},{0.08,0.08,0.64},walnut);
+        for (double z : {0.66,0.86})
+            add({-2.58,3.26,z},{0.36,0.07,0.14},wood);
 
         // Bathtub, vanity and toilet. Leave the end doorway unobstructed.
         add({0,9.09,0},{2.02,0.94,0.6},white,Detail::basin);
@@ -360,7 +456,8 @@ Map apartmentMap(ApartmentTrash trash) {
             if (i < spaces.size()) return floorColor(i,p.x+spaces[i].center.x,p.y+spaces[i].center.y);
             if (i >= first) return furnitureColor(finishes[i-first],axis,p,h);
             if (axis == 2 || i < 2*spaces.size()) return 0xfff7e7u;
-            return wallColor(walls[i-2*spaces.size()],axis,p,h);
+            const auto& wall = walls[i-2*spaces.size()];
+            return wallColor(wall,spaces[wall.space],axis,p,h);
         };
     return map;
 }

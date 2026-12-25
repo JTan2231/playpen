@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <set>
 #include <string_view>
 
 using namespace demo;
@@ -63,6 +64,8 @@ static void layout(const Scene& scene) {
     assert(solid({-5.2,2.2,0.4}) && solid({-5.2,1.29,0.4}));
     assert(solid({-2.55,2.44,0.72}) && solid({-2.55,1.58,0.48}));
     assert(solid({-2.55,2.24,0.78}) && solid({-2.9,-1.44,0.83}));
+    assert(solid({-4.55,3.4,0.43}) && solid({-3.75,3.4,0.43})); // Both bench cushions
+    assert(solid({-2.58,3.53,0.43}) && solid({-2.58,3.26,0.92})); // Chair seat and back
 }
 
 static void appearance(const Scene& scene) {
@@ -86,6 +89,26 @@ static void appearance(const Scene& scene) {
             changes += image.pixel(320,y) != image.pixel(320,y-1);
         assert(changes > 20);
     }
+
+    // Look at each decoration from two metres away. Its colors must not
+    // identify the partition as a surface the drone can fly over.
+    const auto surfaces = apartmentSurfaces();
+    auto wallArt = [&](Vec3 p, int sign) {
+        world.bodies.front().position = p;
+        const robots::Camera camera({{},sim::Quat::axisAngle({0,0,1},sign*sim::pi/2)},scene.appearance);
+        const auto image = camera({world,0,0,Scene::dt});
+        std::set<Color> colors;
+        for (int y = 192; y < 288; ++y)
+            for (int x = 272; x < 368; ++x) colors.insert(image.pixel(x,y));
+        assert(colors.size() >= 3); // More than the two-tone wallpaper.
+        for (Color c : colors) {
+            assert(std::find(surfaces.floor.begin(),surfaces.floor.end(),c) == surfaces.floor.end());
+            assert(std::find(surfaces.low.begin(),surfaces.low.end(),c) == surfaces.low.end());
+        }
+    };
+    wallArt({-3.39,0.88,1.78},1);  // Calendar, left of monitor
+    wallArt({-1.84,0.88,1.94},1);  // Poster, right of monitor
+    wallArt({-4.15,5.12,1.94},-1); // Poster above the bench
 }
 
 static void trashLevels(const Scene& clean) {
