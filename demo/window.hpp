@@ -8,9 +8,12 @@ namespace demo {
 struct ViewInput {
     int orbitX = 0, orbitY = 0, panX = 0, panY = 0, zoom = 0;
     bool reset = false, redraw = false, swapViews = false, toggleMap = false;
+
+    static constexpr int step = 24;
+    bool key(unsigned character);
 };
 
-// Local X11 presentation of a fixed-size, row-major 0x00RRGGBB framebuffer.
+// Local presentation of a fixed-size, row-major 0x00RRGGBB framebuffer.
 class Window {
 public:
     Window() = default;
@@ -31,6 +34,9 @@ private:
     std::uint32_t window_ = 0, pixmap_ = 0, gc_ = 0, protocols_ = 0, close_ = 0;
     std::uint32_t keys_[256]{};
     int mouseX_ = 0, mouseY_ = 0;
+#elif defined(__APPLE__)
+    struct MacWindow;
+    MacWindow* mac_ = nullptr;
 #endif
 };
 

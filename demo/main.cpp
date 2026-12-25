@@ -245,7 +245,7 @@ int cameraSnapshot(double time, const Scenario* preset, bool rover) {
     return std::fwrite(frame.pixels.data(),1,frame.pixels.size(),stdout) == frame.pixels.size() ? 0 : 1;
 }
 
-// Small true-color terminal fallback for machines without a local X server.
+// Small true-color terminal fallback for machines without a local display.
 void terminal(const Color* pixels, const Scene& scene) {
     int cols = 80, rows = 24;
 #if defined(__unix__) || defined(__APPLE__)

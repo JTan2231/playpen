@@ -1,5 +1,21 @@
 #include "window.hpp"
 
+bool demo::ViewInput::key(unsigned character) {
+    switch (character) {
+        case 27: case 'q': case 'Q': return false;
+        case 'a': case 'A': panX -= step; break;
+        case 'd': case 'D': panX += step; break;
+        case 'w': case 'W': panY -= step; break;
+        case 's': case 'S': panY += step; break;
+        case 'g': case 'G': swapViews = !swapViews; break;
+        case 'm': case 'M': toggleMap = !toggleMap; break;
+        case '+': case '=': ++zoom; break;
+        case '-': --zoom; break;
+        case 'r': case 'R': *this = {}; reset = true; break;
+    }
+    return true;
+}
+
 #if defined(__linux__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 
 #include <algorithm>
@@ -187,22 +203,16 @@ bool Window::poll(ViewInput& input) {
             || (type == 33 && event[2] == protocols_ && event[3] == close_)) return false;
         if (type == 12) input.redraw = true; // Expose
         if (type == keyPress) {
-            constexpr int step = 24;
+            constexpr int step = ViewInput::step;
             switch (keys_[detail]) {
-                case 0xff1b: case 'q': case 'Q': return false;
+                case 0xff1b: return false; // Escape
                 case 0xff51: input.orbitX -= step; break; // Left
                 case 0xff52: input.orbitY -= step; break; // Up
                 case 0xff53: input.orbitX += step; break; // Right
                 case 0xff54: input.orbitY += step; break; // Down
-                case 'a': case 'A': input.panX -= step; break;
-                case 'd': case 'D': input.panX += step; break;
-                case 'w': case 'W': input.panY -= step; break;
-                case 's': case 'S': input.panY += step; break;
-                case 'g': case 'G': input.swapViews = !input.swapViews; break;
-                case 'm': case 'M': input.toggleMap = !input.toggleMap; break;
-                case '+': case '=': case 0xffab: ++input.zoom; break;
-                case '-': case 0xffad: --input.zoom; break;
-                case 'r': case 'R': input = {}; input.reset = true; break;
+                case 0xffab: ++input.zoom; break; // Keypad +
+                case 0xffad: --input.zoom; break; // Keypad -
+                default: if (!input.key(keys_[detail])) return false;
             }
         } else if (type == buttonPress && (detail == 4 || detail == 5)) {
             input.zoom += detail == 4 ? 1 : -1;
@@ -240,7 +250,7 @@ bool Window::present(const std::uint32_t* pixels) {
 
 } // namespace demo
 
-#else
+#elif !defined(__APPLE__)
 
 namespace demo {
 Window::~Window() = default;
