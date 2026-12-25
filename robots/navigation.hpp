@@ -15,6 +15,7 @@ public:
     struct Route {
         sim::Vec3 step, goal, direction;
         double weight;
+        sim::Vec3 opening() const;
     };
     std::vector<Route> routes(sim::Vec3 start) const;
 
@@ -25,7 +26,7 @@ private:
     };
     std::vector<Cell> cells;
     bool fits(int index) const;
-    double frontier(int index, sim::Vec3& direction) const;
+    int frontier(int index, int step) const;
 };
 
 } // namespace robots

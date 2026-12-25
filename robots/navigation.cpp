@@ -121,22 +121,19 @@ bool Navigation::clear(Vec3 a, Vec3 b) const {
 
 // A frontier is a stretch of unseen space just beyond the swept footprint.
 // Count its width along each edge, stopping at walls even for a narrow slit.
-double Navigation::frontier(int i, Vec3& direction) const {
-    int best = 0;
-    for (int step : {1,-1,width,-width}) {
-        const int across = std::abs(step) == 1 ? width : 1;
-        int opening = 0;
-        for (int j = -margin; j <= margin; ++j) {
-            const auto score = cells[i+(margin+1)*step+j*across].score;
-            opening = score >= 0 && score < confirmed ? opening+1 : 0;
-            if (opening > best) {
-                best = opening;
-                direction = normalized(position(i+step)-position(i));
-            }
-        }
+int Navigation::frontier(int i, int step) const {
+    const int across = std::abs(step) == 1 ? width : 1;
+    int best = 0, opening = 0;
+    for (int j = -margin; j <= margin; ++j) {
+        const auto score = cells[i+(margin+1)*step+j*across].score;
+        opening = score >= 0 && score < confirmed ? opening+1 : 0;
+        best = std::max(best,opening);
     }
-    // Even a narrow glimpse through a doorway can reveal a new cell.
     return best;
+}
+
+Vec3 Navigation::Route::opening() const {
+    return goal + ((margin+1)*cell)*direction;
 }
 
 std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
@@ -144,51 +141,43 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
     const int root = index(start);
     if (!fits(root)) return {};
 
-    // Flood through known free space only. Keep the predecessor of each
-    // cell so a promising opening across a partition can be approached
-    // from the correct side, including backtracking around corners.
-    struct Candidate { int index; double weight; Vec3 direction; };
-    std::vector<Candidate> goals;
-    std::vector<int> parent(cells.size(),-1), queue{root};
-    parent[root] = root;
+    // Carry the farthest directly reachable step along each path through
+    // known free space. All openings beyond the same bend share a shortcut.
+    std::vector<Route> result;
+    std::vector<int> shortcut(cells.size(),-1), queue{root};
+    shortcut[root] = root;
     double distance = 0;
     for (std::size_t head = 0; head < queue.size(); distance += cell) {
         const auto end = queue.size();
         for (; head < end; ++head) {
             const int i = queue[head];
-            Vec3 direction;
-            // A new viewpoint needs enough travel to generate parallax.
-            const auto opening = distance < 0.5 ? 0 : frontier(i,direction);
-            if (opening > 0) {
+            const auto goal = position(i);
+            if (i != root && length(goal-start) <= maxStep && clear(start,goal))
+                shortcut[i] = i;
+            for (int j : {i-1,i+1,i-width,i+width}) {
+                if (shortcut[j] != -1) continue;
+                shortcut[j] = shortcut[i];
+                if (fits(j)) queue.push_back(j);
+            }
+            if (distance < minTravel || shortcut[i] == root) continue;
+
+            // Different openings can share an approach. Keep all directions
+            // until the search has matched them to previous observations.
+            for (int step : {1,-1,width,-width}) {
+                const int opening = frontier(i,step);
+                if (!opening) continue;
+                const auto direction = normalized(position(i+step)-goal);
                 // Prefer a full baseline over creeping along the nearest
                 // unknown edge. Longer paths still pay for backtracking.
                 const double weight = opening*std::min(distance,maxStep)/(2+distance);
-                goals.push_back({i,cells[i].score == flown ? 0.25*weight : weight,direction});
-            }
-            for (int j : {i-1,i+1,i-width,i+width}) {
-                if (parent[j] != -1) continue;
-                parent[j] = i;
-                if (fits(j)) queue.push_back(j);
+                result.push_back({position(shortcut[i]),goal,direction,
+                                  cells[i].score == flown ? 0.25*weight : weight});
             }
         }
     }
-    std::sort(goals.begin(),goals.end(),[](Candidate a, Candidate b) { return a.weight > b.weight; });
-
-    std::vector<Route> result;
-    for (const auto& candidate : goals) {
-        const auto goal = position(candidate.index);
-        if (std::any_of(result.begin(),result.end(),[&](const Route& r) {
-            return length(r.goal-goal) < 1.5;
-        })) continue;
-        // Shortcut the grid path only as far as the drone can fly directly.
-        for (int i = candidate.index; i != root; i = parent[i]) {
-            const auto step = position(i);
-            if (length(step-start) > maxStep || !clear(start,step)) continue;
-            result.push_back({step,goal,candidate.direction,candidate.weight});
-            break;
-        }
-        if (result.size() >= 16) break;
-    }
+    std::sort(result.begin(),result.end(),[](const Route& a, const Route& b) {
+        return a.weight > b.weight;
+    });
     return result;
 }
 

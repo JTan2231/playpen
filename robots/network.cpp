@@ -10,7 +10,7 @@ ScanNode::ScanNode(CameraMount lens) : scan(lens), lens(lens) {}
 
 ScanNode::ScanNode(CameraMount lens, SurveyStart opening, double minGain, int cameraPeriod)
     : scan(lens), lens(lens), cameraPeriod(cameraPeriod), navigation(std::in_place),
-      survey(opening), search(minGain,opening) {}
+      survey(opening), search(minGain) {}
 
 std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
@@ -39,13 +39,9 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (!navigation || !scan.frames()) return std::nullopt;
 
     if (image) navigation->track(state.position);
-    if (keyframe && !keyframe->points.empty()) search.observe(keyframe->tick,history.learned());
-    search.update(tick);
     // Plan from the latest observations when the drone reaches a waypoint.
     if (survey.legDue(tick)) {
-        std::optional<Viewpoint> next;
-        if (search.reason() == SurveySearch::Stop::none)
-            next = history.nextView(survey.to,lens,*navigation);
+        const auto next = search.nextView(survey.to,lens,*navigation,history);
         survey.nextLeg(tick,next,*navigation,cameraPeriod);
     }
     return Sample<Motors>{tick,stabilize(state,packet.motion->value,survey.target(tick))};

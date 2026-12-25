@@ -167,27 +167,30 @@ int roomReport(const Scenario* preset, bool capture = false) {
         std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
     if (room.guided) {
         const auto& search = host.progress();
-        const auto& passes = search.history();
+        const auto& groups = search.history();
         if (room.apartment) std::puts("Completed a 360 degree survey over the launch pad.");
-        for (std::size_t i = 0; i < passes.size(); ++i) {
-            const auto& pass = passes[i];
-            if (room.apartment) std::printf("Search pass %zu%s",i+1,i ? "" : " (baseline)");
-            else if (i) std::printf("Search pass %zu",i);
-            else std::printf("Baseline orbit");
-            std::printf(" found %d new samples in %d usable keyframes",pass.samples,pass.keyframes);
-            if (i+1 == passes.size() && search.reason() == SurveySearch::Stop::insufficient)
-                std::puts(", insufficient evidence");
-            else if (!i)
-                std::printf(", %.2f samples per keyframe\n",pass.rate());
-            else
-                std::printf(", %.2f%% of baseline rate\n",100*pass.rate()/passes.front().rate());
+        std::printf("Host found %d distinct candidate%s, %d still reachable and unvisited\n",
+                    search.total(),search.total() == 1 ? "" : "s",search.available());
+        int visits = 0;
+        for (std::size_t i = 0; i < groups.size(); ++i) {
+            const auto& group = groups[i];
+            visits += group.visits;
+            const bool complete = group.visits == SurveySearch::groupSize;
+            std::printf("Group %zu%s had %d completed visit%s and %d new candidate%s",i+1,
+                        !complete ? " (partial)" : i ? "" : " (baseline)",
+                        group.visits,group.visits == 1 ? "" : "s",
+                        group.candidates,group.candidates == 1 ? "" : "s");
+            if (complete && i && groups.front().candidates)
+                std::printf(", %.2f%% of baseline rate",100*group.rate()/groups.front().rate());
+            else if (group.visits)
+                std::printf(", %.2f new per visit",group.rate());
+            std::putchar('\n');
         }
         const char* reason = s.blocked() ? "host could not verify a clear path"
-                           : search.reason() == SurveySearch::Stop::diminishing ? "diminishing returns"
-                           : "insufficient evidence";
-        const int count = s.passes()-1;
-        std::printf("Search ended after %d adaptive pass%s (%s, cutoff %g%%)\n",
-                    count,count == 1 ? "" : "es",reason,100*room.minGain);
+                           : search.reason() == SurveySearch::Stop::diminishing ? "new candidate rate at or below cutoff"
+                           : "no reachable candidates left";
+        std::printf("Search ended after %d visit%s (%s, cutoff %g%%)\n",
+                    visits,visits == 1 ? "" : "s",reason,100*room.minGain);
         std::printf("Total flight %.1f s",s.time());
         if (s.returning()) std::printf(", including %.1f s to return to the pad",s.returnDuration()*Scene::dt);
         std::putchar('\n');
@@ -547,16 +550,22 @@ int main(int argc, char** argv) try {
               "  --publish camera,imu|camera|imu|none  Scanning and guided flight need both streams (default camera,imu).\n"
               "  --guided                             The host plans the flight. Enabled by default in the apartment.\n"
               "                                       Start with a 360 degree turn in place in the apartment, an orbit in room.\n"
-              "                                       Explore until the discovery cutoff, then return to the pad.\n"
+              "                                       Explore reachable candidates, then return to the pad.\n"
               "                                       Motors stay off if the host is offline or either stream is disabled.\n"
-              "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate. Enables guidance.\n"
+              "  --min-gain PCT                       Stop when new candidates per visit fall to or below PCT of baseline.\n"
+              "                                       Compare groups of %d completed visits against the first group.\n"
+              "                                       Exclude candidates found during the opening survey.\n"
+              "                                       Accepts 0 to 100%% and enables guidance.\n"
+              "                                       Use 0 to visit all reachable candidates.\n"
               "                                       Defaults to %g%% in room and %g%% in apartment.\n"
               "For both indoor scenarios, --headless reports motor commands, new samples and the host's current view score.\n"
+              "Guided flights also report new candidates per visit and the reason the search ended.\n"
               "Both indoor flights show a live Gaussian preview. Press G in the window to swap it with the floor plan.\n"
               "The full Gaussian viewer opens after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
-              IndoorSource::minSpaces,IndoorSource::maxSpaces,100*defaultMinGain,100*apartmentPreset.minGain);
+              IndoorSource::minSpaces,IndoorSource::maxSpaces,SurveySearch::groupSize,
+              100*defaultMinGain,100*apartmentPreset.minGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {

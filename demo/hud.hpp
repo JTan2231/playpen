@@ -39,7 +39,7 @@ inline std::string noiseLevels(const robots::SensorNoise& noise) {
     return levels;
 }
 
-// The guided flight can end after any pass, so show progress within the current phase.
+// The guided flight can end after any leg, so show progress within the current phase.
 struct SurveyPhase {
     char label[24];
     double progress;
@@ -54,7 +54,7 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     if (remaining < descent) return {"LANDING",1 - double(remaining)/descent};
     if (scene.returning()) return {"RETURN",1 - double(remaining-descent)/scene.returnDuration()};
     const int pass = scene.passes()-1;
-    SurveyPhase phase{"BASELINE",double(scene.ticks - orbitStart - pass*passTicks)/passTicks};
+    SurveyPhase phase{"ORBIT",double(scene.ticks - orbitStart - pass*passTicks)/passTicks};
     if (!pass && scene.network->host().route().opening == SurveyStart::panorama)
         return {"360 SCAN",phase.progress};
     if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d",pass);
@@ -181,14 +181,17 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
             std::snprintf(number,sizeof number,"DISCOVERY %d",network.discovery);
             text(image,28,541,number,aqua,1);
             if (room.guided) {
+                const auto& search = scene.network->host().progress();
+                std::snprintf(number,sizeof number,"CANDIDATES %d OPEN  %d NEW",search.available(),search.generated());
+                text(image,144,541,number,aqua,1);
                 if (network.lastGain >= 0)
-                    std::snprintf(number,sizeof number,"LAST RATE %.2f%%   CUTOFF %.2f%%",
+                    std::snprintf(number,sizeof number,"LAST GAIN %.2f%%  CUTOFF %.2f%%",
                                   100*network.lastGain,100*room.minGain);
                 else
-                    std::snprintf(number,sizeof number,"DISCOVERY RATE CUTOFF %.2f%%",100*room.minGain);
-                text(image,186,541,number,muted,1);
+                    std::snprintf(number,sizeof number,"CANDIDATE GAIN CUTOFF %.2f%%",100*room.minGain);
+                text(image,348,541,number,muted,1);
                 std::snprintf(number,sizeof number,"%d MOTOR COMMANDS",network.commands);
-                text(image,532,541,number,aqua,1);
+                text(image,564,541,number,aqua,1);
             }
         }
 

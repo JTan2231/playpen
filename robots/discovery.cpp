@@ -60,45 +60,4 @@ double Discovery::utility(Vec3 origin, Quat view) const {
     return gain + (gain+1)*distance/(1+distance);
 }
 
-Viewpoint Discovery::nextView(Viewpoint start, const CameraMount& lens,
-                               const Navigation& navigation) const {
-    Viewpoint best = start;
-    double highest = -1;
-
-    auto consider = [&](Vec3 p, const Navigation::Route* route) {
-        if (length(p-start.position) > maxStep || !navigation.clear(start.position,p)) return;
-        for (double turn : {0.0,-maxTurn/2,maxTurn/2,-maxTurn,maxTurn}) {
-            const double yaw = start.yaw+turn;
-            const Quat body = Quat::axisAngle({0,0,1},yaw);
-            double value = utility(p+body.rotate(lens.offset),body*lens.rotation);
-            if (route) {
-                // Keep the direction of travel in view for depth matching,
-                // turning towards the opening as we approach it.
-                auto along = normalized(route->step-start.position);
-                if (length(route->goal-route->step) < 1.5)
-                    along = normalized(along + 0.6*route->direction);
-                const double facing = dot(along,body.rotate({1,0,0}));
-                value = route->weight*(2 + 1.5*facing + 0.2*std::log1p(value));
-            }
-            if (value > highest) {
-                best = {p,yaw};
-                highest = value;
-            }
-        }
-    };
-
-    // Compare paths to observed edges of open space first, even when
-    // reaching the next opening requires flying back around a corner.
-    for (const auto& route : navigation.routes(start.position)) consider(route.step,&route);
-    if (highest >= 0) return best;
-
-    // Once no reachable frontier remains, revisit productive surfaces.
-    for (int i = 0; i < 16; ++i) {
-        const double angle = i*pi/8;
-        for (double step : {2.4,1.6})
-            consider(start.position + step*Vec3{std::cos(angle),std::sin(angle),0},nullptr);
-    }
-    return best;
-}
-
 } // namespace robots

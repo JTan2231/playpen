@@ -1,7 +1,6 @@
 #pragma once
 
 #include "camera.hpp"
-#include "navigation.hpp"
 #include "splat.hpp"
 #include <array>
 #include <set>
@@ -16,8 +15,7 @@ public:
     void beginView(sim::Vec3 origin, sim::Quat view);
     void observe(SurfacePoint sample);
     int score(sim::Vec3 origin, sim::Quat view) const;
-    Viewpoint nextView(Viewpoint start, const CameraMount& lens,
-                       const Navigation& navigation) const;
+    double utility(sim::Vec3 origin, sim::Quat view) const;
     int learned() const { return newSamples; }
     std::size_t total() const { return seen.size(); }
 
@@ -27,7 +25,6 @@ private:
     std::set<std::array<int,4>> seen; // Voxel coordinates and signed face.
     std::vector<SurfacePoint> recent;
     int newSamples = 0;
-    double utility(sim::Vec3 origin, sim::Quat view) const;
 };
 
 } // namespace robots

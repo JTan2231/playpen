@@ -1,68 +1,52 @@
 #pragma once
 
-#include "survey.hpp"
-#include <algorithm>
-#include <array>
+#include "discovery.hpp"
+#include "navigation.hpp"
+#include <optional>
 #include <vector>
 
 namespace robots {
 
-// Compare equal time windows of moving flight. Turning in place provides
-// too little parallax for reconstruction.
+// A candidate identifies an opening, not a waypoint on the way to it.
+// Keep its location for the whole flight, but only fly a freshly checked route.
 class SurveySearch {
 public:
+    // Compare equal numbers of investigations. Long approaches should
+    // not reduce the rate, even when they span several flight passes.
+    static constexpr int groupSize = passTicks/legTicks;
     struct Gain {
-        int samples = 0, keyframes = 0;
-        double rate() const { return keyframes ? double(samples)/keyframes : 0; }
+        int candidates = 0, visits = 0;
+        double rate() const { return visits ? double(candidates)/visits : 0; }
     };
-    enum class Stop { none, diminishing, insufficient };
+    enum class Stop { none, diminishing, exhausted };
 
-    explicit SurveySearch(double minGain = defaultMinGain, SurveyStart opening = SurveyStart::orbit)
-        : minGain(minGain), delay(opening == SurveyStart::panorama ? passTicks : 0) {}
-
-    // Count a reconstructed keyframe once, at its reference exposure.
-    // Reobserving known surfaces is evidence. A missing view isn't.
-    void observe(int tick, int learned) {
-        const int phase = tick - elapsed();
-        if (stop != Stop::none || phase < orbitStart || phase >= decisionTick) return;
-        ++quarters[quarters.size()*(phase-orbitStart)/(decisionTick-orbitStart)];
-        ++current.keyframes;
-        current.samples += learned;
-    }
-
-    // Close each pass once, leaving time to plan the next leg.
-    void update(int tick) {
-        const int phase = tick - elapsed();
-        if (stop != Stop::none || phase < decisionTick) return;
-
-        passes.push_back(current);
-        constexpr int minimumViewsPerQuarter = 3;
-        if (phase >= orbitEnd ||
-            *std::min_element(quarters.begin(),quarters.end()) < minimumViewsPerQuarter ||
-            !passes.front().samples) {
-            stop = Stop::insufficient;
-        } else if (passes.size() > 1 && relativeGain() <= minGain) {
-            stop = Stop::diminishing;
-        }
-        current = {};
-        quarters = {};
-    }
-
+    explicit SurveySearch(double minGain = defaultMinGain) : minGain(minGain) {}
+    std::optional<Viewpoint> nextView(Viewpoint start, const CameraMount& lens,
+                                      const Navigation& map, const Discovery& discovery);
     Stop reason() const { return stop; }
-    const std::vector<Gain>& history() const { return passes; }
-    double relativeGain() const {
-        if (passes.empty() || stop == Stop::insufficient) return -1;
-        return passes.back().rate()/passes.front().rate();
-    }
+    const std::vector<Gain>& history() const { return groups; }
+    double relativeGain() const { return lastGain; }
+    int available() const { return pending; }
+    int generated() const { return added; }
+    int total() const { return int(candidates.size()); }
 
 private:
-    double minGain;
-    int delay;
+    struct Candidate {
+        sim::Vec3 opening;
+        std::optional<Navigation::Route> route{};
+        std::vector<sim::Vec3> approach{};
+        std::optional<sim::Vec3> inspected{}; // Actual edge at arrival, if visited.
+        int generated = 0;
+    };
+    std::vector<Candidate> candidates;
+    int target = -1, pending = 0, added = 0;
+    int sinceVisit = 0;
+
+    double minGain, lastGain = -1;
     Stop stop = Stop::none;
-    std::vector<Gain> passes;
-    Gain current;
-    std::array<int,4> quarters{};
-    int elapsed() const { return delay + int(passes.size())*passTicks; }
+    std::vector<Gain> groups;
+    void recordVisit();
+    void refresh(const std::vector<Navigation::Route>& routes);
 };
 
 } // namespace robots
