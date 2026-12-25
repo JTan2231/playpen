@@ -2,18 +2,16 @@
 
 #include "camera.hpp"
 #include "splat.hpp"
-#include <array>
-#include <set>
+#include <unordered_map>
 #include <vector>
 
 namespace robots {
 
-// Only reconstructed surfaces have a discovery history. The camera pose
-// and every sample are expressed relative to launch.
+// Keep discovery and viewing-angle history for confirmed Gaussian surfaces.
 class Discovery {
 public:
     void beginView(sim::Vec3 origin, sim::Quat view);
-    void observe(SurfacePoint sample);
+    void observe(const GaussianUpdate& update);
     int score(sim::Vec3 origin, sim::Quat view) const;
     double utility(sim::Vec3 origin, sim::Quat view) const;
     int learned() const { return newSamples; }
@@ -21,9 +19,16 @@ public:
 
 private:
     struct Look { sim::Vec3 origin, direction; };
+    struct Patch {
+        SurfacePoint surface;
+        sim::Vec3 firstDirection;
+        double diversity = 0;
+        int views = 0;
+    };
     std::vector<Look> looks;
-    std::set<std::array<int,4>> seen; // Voxel coordinates and signed face.
-    std::vector<SurfacePoint> recent;
+    std::unordered_map<std::uint64_t,std::size_t> seen;
+    std::vector<Patch> patches;
+    std::vector<std::size_t> recent;
     int newSamples = 0;
 };
 

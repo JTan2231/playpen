@@ -9,7 +9,6 @@ namespace {
 using namespace sim;
 constexpr int w = RgbFrame::width, h = RgbFrame::height;
 constexpr double focal = w*0.5;
-constexpr int requiredViews = 3;
 
 // Homogeneous pixel coordinates. Division by the forward component
 // gives top-left based coordinates, with the first pixel centered at 0.5.
@@ -174,19 +173,26 @@ Vec3 fit(const std::vector<Match>& matches, int minimum) {
 
 } // namespace
 
+Estimate MapFrame::apply(Estimate local) const {
+    const Quat q = rotation();
+    local.position = q.rotate(local.position) + offset;
+    local.orientation = q * local.orientation;
+    local.velocity = q.rotate(local.velocity);
+    return local;
+}
+
 std::optional<RoomScan::Keyframe> RoomScan::read(const Sample<ImuReading>& motion,
                                                 const Sample<RgbFrame>* image) {
-    pose.update(motion);
+    local.update(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
-    const auto& frame = *image;
-    if (frame.tick <= pose.frameTick || frame.tick != pose.tick) return std::nullopt;
-    pose.frameTick = frame.tick;
+    if (image->tick <= local.frameTick || image->tick != local.tick) return std::nullopt;
+    local.frameTick = image->tick;
     ++frameCount;
-    const Vec3 origin = pose.position + pose.orientation.rotate(lens.offset);
-    // Wait for parallax. Use two supporting views on opposite sides
-    // of the reference frame without storing a flight's worth of RGB.
+    const Vec3 origin = local.position + local.orientation.rotate(lens.offset);
+    // Keep the whole parallax window in odometry. A visual correction
+    // must never appear to be a baseline between two exposures.
     if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;
-    views.push_back({origin, pose.orientation*lens.rotation, frame.tick, frame.value});
+    views.push_back({origin,local.orientation*lens.rotation,image->tick,image->value});
     if (views.size() < 5) return std::nullopt;
     auto result = reconstruct();
     views.pop_front();
@@ -201,7 +207,9 @@ RoomScan::Keyframe RoomScan::reconstruct() {
         return Support(view.image,view.rotation,ref.origin-view.origin);
     };
     const Support left = support(views.front()), right = support(views.back());
-    Keyframe result{ref.tick,ref.origin,ref.rotation,{}};
+    const Quat predicted = frame.rotation();
+    const Vec3 origin = predicted.rotate(ref.origin) + frame.offset;
+    std::vector<Observation> observations;
 
     // Group neighboring equal pixels in this exposure only. A fitted
     // boundary lets untextured interiors contribute depth observations.
@@ -255,44 +263,26 @@ RoomScan::Keyframe RoomScan::reconstruct() {
             const double d = dot(plane,r), incidence = -dot(normal,r);
             if (!(d > 0 && incidence >= 0.1)) continue;
             if (!left.sees(r,d,color) || !right.sees(r,d,color)) continue;
-            const SurfacePoint sample{ref.origin + r/d,normal};
+            const SurfacePoint sample{origin + predicted.rotate(r)/d,predicted.rotate(normal)};
             const double step = 2/(focal*d);
-            const double area = step*step/incidence;
-            model.observe(ref.tick,sample,color,area);
-            if (x%4 || y%4) continue;
-            if (live.observe(ref.tick,sample,color,4*area)) result.points.push_back(sample);
+            observations.push_back({sample,color,step*step/incidence,x%4 == 0 && y%4 == 0});
         }
     }
-    return result;
-}
 
-bool RoomScan::Fusion::observe(int tick, SurfacePoint sample, Color color, double footprint) {
-    // Each exposure gets at most one vote in a voxel, even when
-    // many adjacent pixels fall into it.
-    std::uint64_t key = sample.face();
-    for (int j = 0; j < 3; ++j)
-        key = (key << 16) | std::uint16_t(std::lround(sample.point[j]/spacing));
-    auto& cell = cells[key];
-    if (cell.tick == tick) return false;
-    lastTick = cell.tick = tick;
-    cell.normal += sample.normal;
-    cell.sum += sample.point;
-    cell.footprint += footprint;
-    cell.color = mix(cell.color,color,1.0/++cell.views);
-    // Keep isolated depth guesses out of discovery and navigation.
-    return cell.views >= 2;
-}
+    // Register against earlier keyframes only. Correct the buffered
+    // reference and current odometry by the same rigid motion. The map,
+    // flown path and home coordinates stay anchored to launch.
+    const Correction correction = live.align(origin,observations);
+    const Quat turn = Quat::axisAngle({0,0,1},correction.yaw);
+    Keyframe result{ref.tick,origin+correction.shift,turn*predicted*ref.rotation,{}};
+    frame.offset = result.origin + turn.rotate(frame.offset-origin);
+    frame.yaw += correction.yaw;
 
-std::vector<Gaussian> RoomScan::Fusion::splats() const {
-    std::vector<Gaussian> result;
-    result.reserve(cells.size());
-    for (const auto& entry : cells) {
-        const Cell& c = entry.second;
-        if (c.views < requiredViews) continue;
-        const double size = std::sqrt(c.footprint/c.views);
-        const double sigma = std::clamp(0.7*size,0.82*spacing,1.5*spacing);
-        const double opacity = std::min(0.95,0.5+0.1*c.views);
-        result.push_back({c.sum/c.views,normalized(c.normal),sigma,c.color,opacity});
+    for (const auto& obs : observations) {
+        const SurfacePoint sample{result.origin + turn.rotate(obs.surface.point-origin),
+                                  turn.rotate(obs.surface.normal)};
+        model.observe(ref.tick,sample,obs.color,obs.area);
+        if (obs.coarse) live.observe(ref.tick,sample,obs.color,4*obs.area,&result.changes);
     }
     return result;
 }

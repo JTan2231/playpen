@@ -2,30 +2,40 @@
 
 #include "camera.hpp"
 #include "imu.hpp"
-#include "splat.hpp"
+#include "mapping.hpp"
 #include <deque>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 namespace robots {
 
-// The initial IMU pose defines the coordinate frame. Only camera calibration
-// and timestamped sensor samples enter reconstruction.
+// Rigid transform from continuous inertial odometry to the launch map.
+struct MapFrame {
+    sim::Vec3 offset;
+    double yaw = 0;
+
+    sim::Quat rotation() const { return sim::Quat::axisAngle({0,0,1},yaw); }
+    Estimate apply(Estimate local) const;
+};
+
+// Only camera calibration, initial height and timestamped sensor samples
+// enter reconstruction. All published geometry is in the launch map.
 class RoomScan {
 public:
-    explicit RoomScan(CameraMount lens) : lens(lens) {}
+    explicit RoomScan(CameraMount lens, sim::Vec3 start = {}) : lens(lens), local{start} {}
     struct Keyframe {
         int tick;
         sim::Vec3 origin;
         sim::Quat rotation;
-        std::vector<SurfacePoint> points;
+        std::vector<GaussianUpdate> changes;
     };
     std::optional<Keyframe> read(const Sample<ImuReading>& motion,
                                  const Sample<RgbFrame>* image);
     int frames() const { return frameCount; }
-    const Estimate& estimate() const { return pose; }
-    int previewTick() const { return live.lastTick; }
+    const Estimate& odometry() const { return local; }
+    const MapFrame& alignment() const { return frame; }
+    Estimate estimate() const { return frame.apply(local); }
+    int previewTick() const { return live.tick(); }
     std::vector<Gaussian> preview() const { return live.splats(); }
     std::vector<Gaussian> splats() const { return model.splats(); }
 
@@ -36,28 +46,14 @@ private:
         int tick;
         RgbFrame image;
     };
-    struct Fusion {
-        struct Cell {
-            sim::Vec3 sum, normal;
-            Color color = 0;
-            double footprint = 0;
-            int tick = -1, views = 0;
-        };
-        explicit Fusion(double spacing) : spacing(spacing) {}
-        bool observe(int tick, SurfacePoint sample, Color color, double footprint);
-        std::vector<Gaussian> splats() const;
-
-        double spacing;
-        int lastTick = -1;
-        std::unordered_map<std::uint64_t,Cell> cells;
-    };
-
     CameraMount lens;
-    Estimate pose{};
+    Estimate local;
+    MapFrame frame;
     int frameCount = 0;
     std::deque<Exposure> views;
-    static constexpr double spacing = 0.035;
-    Fusion model{spacing}, live{2*spacing};
+    // Tracking, navigation, discovery and the preview share the online
+    // map. Keep a finer, more selective reconstruction for final display.
+    GaussianMap live{0.07,2}, model{0.035,3};
 
     Keyframe reconstruct();
 };

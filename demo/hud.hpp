@@ -13,6 +13,17 @@ namespace demo {
 struct Panel { int x, y, w, h; };
 constexpr Panel overview{28,92,672,441}, inset{738,92,256,168};
 
+inline Color gridColor(robots::Navigation::Occupancy status) {
+    using Cell = robots::Navigation::Occupancy;
+    switch (status) {
+        case Cell::blocked: return 0xff9069;
+        case Cell::margin: return 0x506581;
+        case Cell::clear: return 0x218c7e;
+        case Cell::flown: return 0x58b8d5;
+        default: return 0x1a2a3d;
+    }
+}
+
 inline void text(Color* image, int x, int y, const char* str, Color ink, int size = 2) {
     for (; *str && x+5*size <= width; ++str, x += 6*size) {
         const auto* columns = glyph(*str);
@@ -48,6 +59,7 @@ struct SurveyPhase {
 inline SurveyPhase surveyPhase(const Scene& scene) {
     using namespace robots;
     if (!scene.network || !scene.network->command()) return {"MOTORS OFF",0};
+    if (scene.network->host().route().holding) return {"HOLD",1};
     if (scene.ticks < orbitStart) return {"TAKEOFF",double(scene.ticks)/orbitStart};
     constexpr int descent = Scene::duration*Scene::hz - orbitEnd;
     const int remaining = scene.endTick() - scene.ticks;
@@ -61,7 +73,7 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     return phase;
 }
 
-inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount) {
+inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount, bool showGrid) {
     using namespace robots;
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
@@ -129,17 +141,38 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
             const int end = panel.x + inset.w;
             text(image,end-6*int(std::strlen(detail)),72,detail,muted,1);
         };
-        std::snprintf(number,sizeof number,"%zu/%zu VISITED",scene.spacesVisited(),scene.indoor.spaces.size());
-        title(plan,"FLOOR PLAN",number);
+        if (showGrid) {
+            title(plan,"OCCUPANCY","12.5 CM CELLS");
+            int x = 292;
+            auto key = [&](Navigation::Occupancy state, const char* label) {
+                rect(x,71,8,9,gridColor(state));
+                text(image,x+11,72,label,light,1);
+                x += 15+6*int(std::strlen(label));
+            };
+            using Cell = Navigation::Occupancy;
+            key(Cell::unknown,"UNSEEN");
+            key(Cell::blocked,"BLOCK");
+            key(Cell::margin,"MARGIN");
+            key(Cell::clear,"CLEAR");
+            key(Cell::flown,"FLOWN");
+        } else {
+            std::snprintf(number,sizeof number,"%zu/%zu VISITED",scene.spacesVisited(),scene.indoor.spaces.size());
+            title(plan,"FLOOR PLAN",number);
+            const auto halls = scene.indoor.hallCount(), rooms = scene.indoor.spaces.size()-halls;
+            rect(334,71,9,9,room.apartment ? apartmentWood : roomFloor);
+            std::snprintf(number,sizeof number,"%zu ROOM%s",rooms,rooms == 1 ? "" : "S");
+            text(image,351,72,number,light,1);
+            rect(426,71,9,9,room.apartment ? apartmentRunner : hallFloor);
+            std::snprintf(number,sizeof number,"%zu HALL%s",halls,halls == 1 ? "" : "S");
+            text(image,443,72,number,light,1);
+        }
         std::snprintf(number,sizeof number,"%zu GAUSSIANS",scanCount);
         title(scan,"LIVE SPLAT",number);
-        const auto halls = scene.indoor.hallCount(), rooms = scene.indoor.spaces.size()-halls;
-        rect(334,71,9,9,room.apartment ? apartmentWood : roomFloor);
-        std::snprintf(number,sizeof number,"%zu ROOM%s",rooms,rooms == 1 ? "" : "S");
-        text(image,351,72,number,light,1);
-        rect(426,71,9,9,room.apartment ? apartmentRunner : hallFloor);
-        std::snprintf(number,sizeof number,"%zu HALL%s",halls,halls == 1 ? "" : "S");
-        text(image,443,72,number,light,1);
+        if (room.guided) {
+            rect(532,65,20,20,aqua);
+            text(image,537,68,"M",0x0e1722);
+            text(image,559,72,showGrid ? "PLAN" : "GRID",light,1);
+        }
         rect(603,65,20,20,aqua);
         text(image,608,68,"G",0x0e1722);
         text(image,630,72,"SWAP VIEWS",light,1);

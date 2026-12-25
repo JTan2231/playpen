@@ -19,32 +19,50 @@ void Discovery::beginView(Vec3 origin, Quat view) {
     // nothing. Off-screen surfaces keep the gain from their own last look.
     looks.push_back({origin,view.rotate({1,0,0})});
     newSamples = 0;
-    recent.erase(std::remove_if(recent.begin(),recent.end(),[&](const SurfacePoint& s) {
-        return visible(s,origin,view);
+    recent.erase(std::remove_if(recent.begin(),recent.end(),[&](std::size_t i) {
+        return visible(patches[i].surface,origin,view);
     }),recent.end());
 }
 
-void Discovery::observe(SurfacePoint sample) {
-    // Quantize more coarsely than the final splats to tolerate small
-    // triangulation errors. Opposite faces can occupy the same voxel.
-    constexpr double spacing = 0.10;
-    const Vec3 point = sample.point;
-    const std::array<int,4> key{int(std::lround(point.x/spacing)),int(std::lround(point.y/spacing)),
-                                int(std::lround(point.z/spacing)),sample.face()};
-    if (!seen.insert(key).second) return;
-    recent.push_back(sample);
+// A roughly 40 degree change gives full credit for a second perspective.
+static double diversity(Vec3 first, Vec3 direction) {
+    return std::clamp(4*(1-dot(first,direction)),0.,1.);
+}
+
+void Discovery::observe(const GaussianUpdate& update) {
+    // A change in the fitted center doesn't create a new discovery.
+    const Vec3 point = update.current.center;
+    const SurfacePoint sample{point,update.current.normal};
+    const Vec3 direction = normalized(looks.back().origin-point);
+    auto [it,added] = seen.try_emplace(update.id,patches.size());
+    if (added) patches.push_back({sample,direction});
+    auto& patch = patches[it->second];
+    patch.surface = sample;
+    patch.views = update.views;
+    patch.diversity = std::max(patch.diversity,diversity(patch.firstDirection,direction));
+    if (!added) return;
+    recent.push_back(it->second);
     ++newSamples;
 }
 
 int Discovery::score(Vec3 origin, Quat view) const {
-    return std::count_if(recent.begin(),recent.end(),[&](const SurfacePoint& s) {
-        return visible(s,origin,view);
+    return std::count_if(recent.begin(),recent.end(),[&](std::size_t i) {
+        return visible(patches[i].surface,origin,view);
     });
 }
 
 double Discovery::utility(Vec3 origin, Quat view) const {
-    const int gain = score(origin,view);
+    double gain = score(origin,view);
     if (looks.empty()) return gain;
+
+    // Revisiting a poorly constrained patch is useful when this camera
+    // adds angular coverage. Repeated views of a mature patch add little.
+    for (const auto& patch : patches) {
+        if (patch.diversity >= 1 || !visible(patch.surface,origin,view)) continue;
+        const Vec3 ray = normalized(origin-patch.surface.point);
+        const double improvement = diversity(patch.firstDirection,ray)-patch.diversity;
+        if (improvement > 0) gain += improvement/patch.views;
+    }
 
     // Distance to the most similar previous view. A change in pointing
     // direction counts as the displacement it produces at 2 m range.

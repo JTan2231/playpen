@@ -75,22 +75,20 @@ struct SurveyRoute {
     SurveyStart opening;
     Viewpoint from, to;
     int passes = 1, returnStart = -1;
-    bool blocked = false;
+    bool blocked = false, holding = false;
 
     int descentTick() const {
-        return home.empty() ? orbitEnd + (passes-1)*passTicks : home.back().tick;
+        return returnStart < 0 ? orbitEnd + (passes-1)*passTicks : arrival;
     }
     bool legDue(int tick) const { return !finished && tick >= boundary; }
-    void nextLeg(int tick, std::optional<Viewpoint> goal, const Navigation& map, int cameraPeriod);
+    void nextLeg(int tick, std::optional<Vec3> position, std::optional<Viewpoint> goal,
+                 const Navigation& map, int cameraPeriod);
     std::optional<Target> target(int tick) const;
 
 private:
-    int boundary = orbitEnd;
+    int boundary = orbitEnd, departure = 0, arrival = 0;
     bool finished = false;
-    std::vector<Vec3> trail;
-    struct Stop { int tick; Viewpoint view; };
-    std::vector<Stop> home;
-    void planReturn(int tick, const Navigation& map, int cameraPeriod);
+    void planReturn(int tick, std::optional<Vec3> position, const Navigation& map, int cameraPeriod);
 };
 
 } // namespace robots

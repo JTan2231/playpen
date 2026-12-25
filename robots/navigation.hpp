@@ -6,11 +6,16 @@
 
 namespace robots {
 
-// A travel map derived from the estimated flight path and triangulated observations.
+// The occupied layer mirrors the online Gaussian map. Only observations
+// made from a specific camera pose and the flown path establish free space.
 class Navigation {
 public:
-    void track(sim::Vec3 position);
-    void observe(sim::Vec3 origin, const std::vector<SurfacePoint>& points);
+    static constexpr double resolution = 0.125;
+    enum class Occupancy { unknown, blocked, margin, clear, flown };
+    Occupancy occupancy(sim::Vec3 point) const;
+    // Returns the current cell center at survey height, if in the flight band.
+    std::optional<sim::Vec3> track(sim::Vec3 position);
+    void observe(int tick, sim::Vec3 origin, const std::vector<GaussianUpdate>& changes);
     bool clear(sim::Vec3 a, sim::Vec3 b) const;
     struct Route {
         sim::Vec3 step, goal, direction;
@@ -18,13 +23,21 @@ public:
         sim::Vec3 opening() const;
     };
     std::vector<Route> routes(sim::Vec3 start) const;
+    std::vector<sim::Vec3> pathHome(sim::Vec3 start) const;
 
 private:
     struct Cell {
-        signed char score = 0;
-        signed char vote = 0; // One vote per keyframe, independent of pixel density.
+        int obstacles = 0, walls = 0;
+        unsigned char views = 0, rays = 0;
+        bool flown = false, endpoint = false;
+
+        bool blocked() const { return obstacles > 0 || (walls > 0 && !flown); }
+        bool open() const { return !blocked() && (flown || views >= 2); }
     };
     std::vector<Cell> cells;
+    int lastTick = -1;
+    void project(const Gaussian& g, int change);
+    void trace(sim::Vec3 origin, sim::Vec3 hit, std::vector<int>& touched);
     bool fits(int index) const;
     int frontier(int index, int step) const;
 };

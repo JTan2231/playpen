@@ -159,7 +159,8 @@ void SplatViewer::View::render(const std::vector<Gaussian>& model, Color* pixels
         if (x < -radius || x > w+radius || y < margin-radius || y > h-margin+radius) continue;
         // Project the covariance onto the screen axes. Thickness along
         // the normal is 15% of the tangent sigma. Add a subpixel filter.
-        const float variance = sigma*sigma + 0.2f, thin = (1-0.15f*0.15f)*sigma*sigma;
+        const float variance = sigma*sigma + 0.2f;
+        const float thin = (1-Gaussian::thickness*Gaussian::thickness)*sigma*sigma;
         const float nx = n.x, ny = n.y;
         visible.push_back({x,y,float(p.z),variance-thin*nx*nx,-thin*nx*ny,
                            variance-thin*ny*ny,float(g.opacity),g.color});

@@ -110,43 +110,52 @@ std::optional<Target> surveyFlight(double t) {
             std::atan2(-radial.y, -radial.x), cross(radial, w*tangent).z / dot(radial, radial)};
 }
 
-// Skip back to the earliest reachable stop. The preceding leg has
-// already been checked and flown, so it is always a valid way back.
-void SurveyRoute::planReturn(int tick, const Navigation& map, int cameraPeriod) {
-    returnStart = tick;
+// Estimate the return duration, but commit only the next clear leg.
+// The next waypoint will use the latest map, just like exploration.
+void SurveyRoute::planReturn(int tick, std::optional<Vec3> position, const Navigation& map,
+                             int cameraPeriod) {
+    if (returnStart < 0) returnStart = tick;
     from.yaw = std::remainder(from.yaw,2*pi);
-    home.push_back({returnStart,from});
-    for (std::size_t i = trail.size(); i > 0;) {
-        const Vec3 p = home.back().view.position;
-        std::size_t next = 0;
-        while (next+1 < i && !map.clear(p,trail[next])) ++next;
-
-        // Keep the survey speed limit on long shortcuts and finish on a camera exposure.
-        const double distance = length(trail[next]-p);
-        const int span = std::max(next ? legTicks : returnTicks,int(std::ceil(distance*legTicks/maxStep)));
-        const int arrival = home.back().tick + span;
-        const int exposure = ((arrival+cameraPeriod-1)/cameraPeriod)*cameraPeriod;
-        home.push_back({exposure,{trail[next],next ? from.yaw : 0}});
-        i = next;
+    const auto path = position ? map.pathHome(*position) : std::vector<Vec3>{};
+    departure = arrival = tick;
+    finished = path.size() <= 1;
+    if (path.empty() || !map.clear(from.position,path.front())) {
+        // No known route to the pad. Hold instead of descending elsewhere.
+        if (position) from.position = *position;
+        to = from;
+        finished = blocked = holding = true;
+        return;
+    }
+    to = {path.front(),finished ? 0 : from.yaw};
+    Vec3 p = from.position;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        // Keep the speed limit on long shortcuts and finish on a camera exposure.
+        const int minimum = i+1 == path.size() ? returnTicks : legTicks;
+        arrival += std::max(minimum,int(std::ceil(length(path[i]-p)*legTicks/maxStep)));
+        arrival = ((arrival+cameraPeriod-1)/cameraPeriod)*cameraPeriod;
+        if (!i) boundary = arrival;
+        p = path[i];
     }
 }
 
 // Commit to one destination per leg. A missing or obstructed destination
 // ends the survey and starts the return before the scheduled descent.
-void SurveyRoute::nextLeg(int tick, std::optional<Viewpoint> goal, const Navigation& map,
-                          int cameraPeriod) {
+void SurveyRoute::nextLeg(int tick, std::optional<Vec3> position, std::optional<Viewpoint> goal,
+                          const Navigation& map, int cameraPeriod) {
     if (!legDue(tick)) return;
     from = to;
-    if (goal) {
+    if (returnStart < 0 && position && goal) {
         Vec3 p = goal->position;
         const Vec3 step = p-from.position;
         const double distance = length(step);
         if (distance > maxStep) p = from.position + (maxStep/distance)*step;
         const double turn = std::remainder(goal->yaw-from.yaw,2*pi);
+        // Preserve continuity of the reference, and check the segment
+        // from the observed position as well as the commanded waypoint.
         if (std::isfinite(turn) && std::isfinite(distance) && (distance > 0 || turn != 0) &&
-            map.clear(from.position,p)) {
+            map.clear(from.position,p) && map.clear(*position,p)) {
             if (boundary == descentTick()) ++passes;
-            trail.push_back(from.position);
+            departure = boundary;
             to = {p,from.yaw + std::clamp(turn,-maxTurn,maxTurn)};
             boundary += legTicks;
             return;
@@ -154,8 +163,8 @@ void SurveyRoute::nextLeg(int tick, std::optional<Viewpoint> goal, const Navigat
         blocked = true;
     }
 
-    finished = true;
-    if (!trail.empty()) planReturn(tick,map,cameraPeriod);
+    if (passes == 1 && position && length(*position-from.position) == 0) finished = true;
+    else planReturn(tick,position,map,cameraPeriod);
 }
 
 std::optional<Target> SurveyRoute::target(int tick) const {
@@ -165,19 +174,12 @@ std::optional<Target> SurveyRoute::target(int tick) const {
                        {double(passTicks)/tickRate,hover,2*pi});
     }
     if (tick < orbitEnd) return surveyFlight(double(tick)/tickRate);
+    if (holding) return Target{from.position,{},{},from.yaw,0};
     if (tick >= descentTick())
         return surveyFlight(double(tick-descentTick()+orbitEnd)/tickRate);
 
-    Stop a{boundary-legTicks,from}, b{boundary,to};
-    if (returnStart >= 0) {
-        const auto next = std::find_if(home.begin(),home.end(),[&](const Stop& s) {
-            return s.tick > tick;
-        });
-        a = *(next-1);
-        b = *next;
-    }
-    return transit(double(tick-a.tick)/tickRate, {0,a.view.position,a.view.yaw},
-                   {double(b.tick-a.tick)/tickRate,b.view.position,b.view.yaw});
+    return transit(double(tick-departure)/tickRate, {0,from.position,from.yaw},
+                   {double(boundary-departure)/tickRate,to.position,to.yaw});
 }
 
 Motors Pilot::fly(const Sample<ImuReading>& reading, const Sample<RgbFrame>* image,

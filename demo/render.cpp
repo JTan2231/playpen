@@ -215,6 +215,47 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
     }
 }
 
+// Top-down view of the host's local grid. The corrected pose, cell colors
+// and destination all come from the host, independent of the scene geometry.
+void drawGrid(Color* image, const ScanNode& host, Panel panel) {
+    const auto pose = host.estimate();
+    constexpr double cell = Navigation::resolution;
+    const int size = panel.w/112;
+    const int cx = panel.w/2, cy = panel.h/2;
+    const int gx = std::lround(pose.position.x/cell), gy = std::lround(pose.position.y/cell);
+    for (int y = -cy/size-1; y <= cy/size+1; ++y) {
+        for (int x = -cx/size-1; x <= cx/size+1; ++x) {
+            const int left = cx+x*size-size/2, top = cy+y*size-size/2;
+            const Vec3 p{(gx+x)*cell,(gy-y)*cell,surveyAltitude};
+            const Color c = gridColor(host.occupancy(p));
+            for (int v = std::max(0,top); v < std::min(panel.h,top+size); ++v) {
+                Color* row = image+(panel.y+v)*width+panel.x;
+                for (int u = std::max(0,left); u < std::min(panel.w,left+size); ++u) {
+                    // A subtle metre grid keeps distance visible in unknown space.
+                    const bool line = (u == left && (gx+x)%8 == 0) || (v == top && (gy-y)%8 == 0);
+                    row[u] = line ? mix(c,white,0.12) : c;
+                }
+            }
+        }
+    }
+
+    // Mark the current survey destination and the vehicle's heading.
+    const auto goal = host.route().to.position;
+    const int tx = cx+std::lround((goal.x/cell-gx)*size);
+    const int ty = cy-std::lround((goal.y/cell-gy)*size);
+    for (int j = -7; j <= 7; ++j) for (int i = -7; i <= 7; ++i) {
+        if (tx+i < 0 || tx+i >= panel.w || ty+j < 0 || ty+j >= panel.h) continue;
+        if (std::abs(i*i+j*j-30) < 12) image[(panel.y+ty+j)*width+panel.x+tx+i] = 0xffdd86;
+    }
+    const Vec3 nose = pose.orientation.rotate({1,0,0});
+    const int radius = size+5;
+    for (int j = -radius; j <= radius; ++j) for (int i = -radius; i <= radius; ++i) {
+        const double along = i*nose.x-j*nose.y, across = std::abs(i*nose.y+j*nose.x);
+        const double edge = std::max(-0.6*radius-along,0.5*(along-radius)+across);
+        if (edge <= 1) image[(panel.y+cy+j)*width+panel.x+cx+i] = edge <= -1 ? white : 0x0e1722;
+    }
+}
+
 // On large floor plans the quad can be just a few pixels across.
 void highlightDrone(Color* image, const Raster& r, const Body& drone, Panel panel) {
     const Vec3 p = r.project(drone.position);
@@ -369,9 +410,11 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
         src += n;
     });
     if (scene.scenario && scene.scenario->room) indoorViews(scene);
-    if (!scene.hasRover())
+    if (showGrid && scene.guided())
+        drawGrid(pixels.data(),scene.network->host(),expanded ? inset : overview);
+    else if (!scene.hasRover())
         highlightDrone(pixels.data(),raster,scene.drone(),expanded ? inset : overview);
-    telemetry(pixels.data(),scene,expanded,scanCount);
+    telemetry(pixels.data(),scene,expanded,scanCount,showGrid && scene.guided());
     return pixels.data();
 }
 

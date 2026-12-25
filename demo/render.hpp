@@ -10,13 +10,14 @@ public:
     explicit Renderer(const Scene& scene);
     const Color* frame(const Scene& scene, const Scene* healthy = nullptr);
     void swapViews() { expanded = !expanded; }
+    void toggleMap() { showGrid = !showGrid; }
 
 private:
     Raster raster;
     std::vector<Sample> saved;
     std::vector<Color> background, pixels;
 
-    bool expanded = false;
+    bool expanded = false, showGrid = false;
     int scanTick = -1, refreshTick = -1;
     std::size_t scanCount = 0;
     std::vector<Color> scanPixels;

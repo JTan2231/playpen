@@ -1,4 +1,5 @@
 #include "network.hpp"
+#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <type_traits>
@@ -6,45 +7,55 @@
 
 namespace robots {
 
-ScanNode::ScanNode(CameraMount lens) : scan(lens), lens(lens) {}
+ScanNode::ScanNode(CameraMount lens) : scan(lens,localStart), lens(lens) {}
 
 ScanNode::ScanNode(CameraMount lens, SurveyStart opening, double minGain, int cameraPeriod)
-    : scan(lens), lens(lens), cameraPeriod(cameraPeriod), navigation(std::in_place),
+    : scan(lens,localStart), lens(lens), cameraPeriod(cameraPeriod), navigation(std::in_place),
       survey(opening), search(minGain) {}
 
 std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
     const int tick = packet.motion->tick;
     if (packet.image && packet.image->tick != tick) return std::nullopt;
+    const double dt = double(tick-lastMotion)/tickRate;
     lastMotion = tick;
 
     const auto* image = packet.image ? &*packet.image : nullptr;
-    auto keyframe = scan.read(*packet.motion,image);
-    // Only the controller measures altitude from the base of the drone.
-    auto state = scan.estimate();
-    state.position += localStart;
-    if (keyframe) {
-        keyframe->origin += localStart;
+    if (const auto keyframe = scan.read(*packet.motion,image)) {
         history.beginView(keyframe->origin,keyframe->rotation);
-        for (auto& sample : keyframe->points) {
-            sample.point += localStart;
-            history.observe(sample);
-        }
-        if (navigation) navigation->observe(keyframe->origin,keyframe->points);
+        for (const auto& update : keyframe->changes) history.observe(update);
+        if (navigation) navigation->observe(keyframe->tick,keyframe->origin,keyframe->changes);
     }
+    const auto state = scan.estimate();
     if (image) currentScore = history.score(state.position + state.orientation.rotate(lens.offset),
                                            state.orientation*lens.rotation);
     // Wait for both streams before starting control. Between exposures
     // each fresh IMU reading still needs a new stabilizing command.
     if (!navigation || !scan.frames()) return std::nullopt;
 
-    if (image) navigation->track(state.position);
+    const auto position = navigation->track(state.position);
     // Plan from the latest observations when the drone reaches a waypoint.
     if (survey.legDue(tick)) {
-        const auto next = search.nextView(survey.to,lens,*navigation,history);
-        survey.nextLeg(tick,next,*navigation,cameraPeriod);
+        std::optional<Viewpoint> next;
+        if (position && survey.returnStart < 0)
+            next = search.nextView({*position,survey.to.yaw},lens,*navigation,history);
+        survey.nextLeg(tick,position,next,*navigation,cameraPeriod);
     }
-    return Sample<Motors>{tick,stabilize(state,packet.motion->value,survey.target(tick))};
+    // Ease map corrections into the reference over 250 ms. Stabilization
+    // stays in continuous IMU coordinates, with no visual velocity impulses.
+    const double blend = 1-std::exp(-dt/0.25);
+    const auto& map = scan.alignment();
+    controlFrame.offset += blend*(map.offset-controlFrame.offset);
+    controlFrame.yaw += blend*(map.yaw-controlFrame.yaw);
+    auto target = survey.target(tick);
+    if (target) {
+        const auto q = controlFrame.rotation();
+        target->position = q.inverseRotate(target->position-controlFrame.offset);
+        target->velocity = q.inverseRotate(target->velocity);
+        target->acceleration = q.inverseRotate(target->acceleration);
+        target->yaw -= controlFrame.yaw;
+    }
+    return Sample<Motors>{tick,stabilize(scan.odometry(),packet.motion->value,target)};
 }
 
 namespace {

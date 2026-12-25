@@ -5,7 +5,8 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic
 PHYSICS = build/physics/contacts.o
 VEHICLES = $(PHYSICS) build/robots/vehicles.o
 SENSORS = build/robots/camera.o build/robots/sensors.o
-SCAN = build/network/wifi.o build/robots/discovery.o build/robots/search.o build/robots/reconstruction.o build/robots/network.o
+SCAN = build/network/wifi.o build/robots/discovery.o build/robots/search.o build/robots/mapping.o \
+       build/robots/tracking.o build/robots/reconstruction.o build/robots/network.o
 ROBOTS = $(VEHICLES) $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
 MAPS = build/demo/indoor.o build/demo/maps.o build/demo/apartment.o
 SCENE = $(ROBOTS) $(MAPS) build/demo/routes.o build/demo/setup.o build/demo/scene.o

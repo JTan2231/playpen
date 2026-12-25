@@ -1,20 +1,28 @@
 #include "navigation.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace robots {
 namespace {
 
 using sim::Vec3;
 
-constexpr double cell = 0.125;
+constexpr double cell = Navigation::resolution;
 constexpr int margin = 5; // 0.625 m for rotor reach and tracking error.
 // The grid spans 96 metres in each direction from launch.
 constexpr double reach = 96;
 constexpr int radius = int(reach/cell)+margin+2;
 constexpr int width = 2*radius+1, center = radius*width+radius;
 
-constexpr int confirmed = 2, limit = 4, flown = limit+1;
+constexpr double clearance = 0.25; // Half-height of the flight band.
+
+// Axis bounds of the two-sigma ellipsoid. Each axis sees only the
+// projected tangent variance plus the thin normal component.
+double extent(const Gaussian& g, int axis) {
+    const double n = g.normal[axis];
+    return 2*g.sigma*std::sqrt(std::max(0.,1-(1-Gaussian::thickness*Gaussian::thickness)*n*n));
+}
 
 bool inside(Vec3 p) {
     return std::abs(p.x) <= reach && std::abs(p.y) <= reach && std::isfinite(p.z);
@@ -30,73 +38,137 @@ Vec3 position(int i) {
 
 } // namespace
 
-void Navigation::track(Vec3 p) {
-    if (!inside(p) || std::abs(p.z-surveyAltitude) > 0.15) return;
+Navigation::Occupancy Navigation::occupancy(Vec3 p) const {
+    if (cells.empty() || !inside(p)) return Occupancy::unknown;
+    const int i = index(p);
+    const auto& c = cells[i];
+    if (c.blocked()) return Occupancy::blocked;
+    if (!c.open()) return Occupancy::unknown;
+    if (!fits(i)) return Occupancy::margin;
+    return c.flown ? Occupancy::flown : Occupancy::clear;
+}
+
+std::optional<Vec3> Navigation::track(Vec3 p) {
+    if (!inside(p) || std::abs(p.z-surveyAltitude) > 0.15) return std::nullopt;
     if (cells.empty()) cells.resize(width*width);
-    // Direct experience of the swept footprint survives bad depth estimates.
+    // Flight establishes headroom over low faces. It cannot erase a
+    // confirmed intersection with the flight band.
     const int root = index(p);
     for (int dy = -margin; dy <= margin; ++dy)
         for (int dx = -margin; dx <= margin; ++dx)
-            cells[root+dy*width+dx].score = flown;
+            cells[root+dy*width+dx].flown = true;
+    return position(root);
 }
 
-void Navigation::observe(Vec3 origin, const std::vector<SurfacePoint>& points) {
-    if (!inside(origin) || points.empty()) return;
+void Navigation::project(const Gaussian& g, int change) {
+    const Vec3 p = g.center;
+    if (!inside(p)) return;
+    const double dz = extent(g,2);
+    if (p.z-dz > surveyAltitude+clearance) return;
+    const bool low = p.z+dz < surveyAltitude-clearance;
+    // With a downward-looking camera, a wall may only be seen at its base.
+    if (low && std::abs(g.normal.z) >= 0.35) return;
+
+    // Cover every cell intersecting the bounds. Rotor clearance is applied
+    // separately in fits(), once for the entire footprint.
+    const double dx = extent(g,0), dy = extent(g,1);
+    const int left = int(std::round(std::max(-reach,p.x-dx)/cell));
+    const int right = int(std::round(std::min(reach,p.x+dx)/cell));
+    const int bottom = int(std::round(std::max(-reach,p.y-dy)/cell));
+    const int top = int(std::round(std::min(reach,p.y+dy)/cell));
+    for (int y = bottom; y <= top; ++y) {
+        for (int x = left; x <= right; ++x) {
+            auto& c = cells[center+y*width+x];
+            (low ? c.walls : c.obstacles) += change;
+            if (change > 0) c.views = 0; // Require fresh rays if this obstruction moves.
+        }
+    }
+}
+
+void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate>& changes) {
+    if (tick <= lastTick) return;
+    lastTick = tick;
+    if (changes.empty()) return;
     if (cells.empty()) cells.resize(width*width);
 
-    // A low upward-facing surface allows flight over its measured position.
-    // Vertical faces below flight height give no evidence of headroom.
-    // Include views acquired during ascent to bootstrap a stationary panorama.
-    constexpr double clearance = 0.25;
-    std::vector<int> touched;
-    for (const auto& sample : points) {
-        const Vec3 p = sample.point;
-        if (!inside(p) || p.z > surveyAltitude+clearance) continue;
-        const bool obstacle = p.z >= surveyAltitude-clearance || std::abs(sample.normal.z) < 0.35;
-        if (!obstacle && sample.normal.z < 0.8) continue;
-        const int i = index(p);
-        auto& vote = cells[i].vote;
-        if (!vote) touched.push_back(i);
-        if (obstacle) vote = -1;
-        else if (!vote) vote = 1;
+    // Replace the old footprint before tracing rays. Counts retain overlapping
+    // splats, including those outside this camera's field of view.
+    for (const auto& update : changes) {
+        if (update.previous) project(*update.previous,-1);
+        project(update.current,1);
     }
+    if (!inside(origin)) return;
 
-    // Only clear rays ending on confirmed, upward-facing surfaces below
-    // the flight path. A poorly localized wall mustn't open a path through it.
-    const auto endpoints = touched.size();
-    for (std::size_t j = 0; j < endpoints; ++j) {
-        if (cells[touched[j]].vote < 0) continue;
-        Vec3 d = position(touched[j])-origin;
-        d.z = 0;
-        // Reserve some range for depth error, which grows with distance.
-        // Stay within one leg plus the vehicle's footprint.
-        const double range = length(d);
-        if (range == 0) continue;
-        d *= std::min(0.9,(maxStep+margin*cell)/range);
-        const int steps = int(std::ceil(2*std::max(std::abs(d.x),std::abs(d.y))/cell));
-        int previous = -1;
-        for (int k = 0; k < steps; ++k) {
-            const int i = index(origin + (double(k)/steps)*d);
-            if (i == previous) continue;
-            previous = i;
-            auto& vote = cells[i].vote;
-            if (!vote) touched.push_back(i);
-            if (vote >= 0 && vote < 3) ++vote;
-        }
+    // Use measured lines of sight, never a ray to an averaged map center.
+    // Near-level rays traverse the flight band directly. Also retain the
+    // projected rays to low tops during ascent for the stationary panorama.
+    std::vector<int> touched;
+    for (const auto& update : changes) {
+        const auto& g = update.current;
+        const Vec3 hit = update.hit;
+        if (!inside(hit)) continue;
+        const bool level = std::abs(origin.z-surveyAltitude) <= clearance &&
+                           std::abs(hit.z-surveyAltitude) <= clearance;
+        const bool below = g.normal.z >= 0.8 && hit.z < origin.z &&
+                           g.center.z+extent(g,2) < surveyAltitude-clearance;
+        if (!level && !below) continue;
+        const int i = index(hit);
+        auto& end = cells[i];
+        if (end.endpoint || (!level && end.blocked())) continue;
+        if (!end.rays) touched.push_back(i);
+        end.endpoint = true;
+        trace(origin,hit,touched);
     }
     for (int i : touched) {
         auto& c = cells[i];
-        // A single ray along a doorway edge cannot establish clearance.
-        if (c.score != flown && (c.vote < 0 || c.vote >= 3))
-            c.score = std::clamp(c.score+(c.vote < 0 ? -2 : 1),-limit,limit);
-        c.vote = 0;
+        // Several distinct endpoints must agree, in two independent views.
+        if (c.rays >= 3 && c.views < 2) ++c.views;
+        c.rays = 0;
+        c.endpoint = false;
+    }
+}
+
+void Navigation::trace(Vec3 origin, Vec3 hit, std::vector<int>& touched) {
+    const Vec3 d = hit-origin;
+    const double range = std::hypot(d.x,d.y);
+    if (range == 0) return;
+    // Stop short of the estimated depth and within one leg plus clearance.
+    const double limit = std::min(0.9,(maxStep+margin*cell)/range);
+    int i = index(origin);
+    const Vec3 p = position(i);
+    const int dx = d.x > 0 ? 1 : -1, dy = d.y > 0 ? 1 : -1;
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    const double stepX = d.x ? cell/std::abs(d.x) : inf;
+    const double stepY = d.y ? cell/std::abs(d.y) : inf;
+    double x = d.x ? (p.x+dx*cell/2-origin.x)/d.x : inf;
+    double y = d.y ? (p.y+dy*cell/2-origin.y)/d.y : inf;
+
+    // Walk grid crossings in ray order. Fixed-distance samples can skip a
+    // narrow obstruction where a line clips the corner of a doorway.
+    while (!cells[i].blocked()) {
+        auto& c = cells[i];
+        if (!c.rays && !c.endpoint) touched.push_back(i);
+        if (c.rays < 3) ++c.rays;
+        if (std::min(x,y) >= limit) break;
+        if (x == y) {
+            if (cells[i+dx].blocked() || cells[i+dy*width].blocked()) break;
+            i += dx+dy*width;
+            x += stepX;
+            y += stepY;
+        } else if (x < y) {
+            i += dx;
+            x += stepX;
+        } else {
+            i += dy*width;
+            y += stepY;
+        }
     }
 }
 
 bool Navigation::fits(int i) const {
     for (int dy = -margin; dy <= margin; ++dy)
         for (int dx = -margin; dx <= margin; ++dx)
-            if (cells[i+dy*width+dx].score < confirmed) return false;
+            if (!cells[i+dy*width+dx].open()) return false;
     return true;
 }
 
@@ -119,14 +191,49 @@ bool Navigation::clear(Vec3 a, Vec3 b) const {
     return true;
 }
 
+// A newly resolved obstacle can invalidate even the last outbound leg.
+// Search the current clearance grid and shortcut only verified segments.
+std::vector<Vec3> Navigation::pathHome(Vec3 start) const {
+    if (cells.empty() || !inside(start)) return {};
+    const int root = index(start);
+    if (!fits(root) || !fits(center)) return {};
+    const auto reachable = [&](int i) {
+        return length(position(i)-start) <= maxStep && clear(start,position(i));
+    };
+    if (reachable(center)) return {position(center)};
+
+    std::vector<int> parent(cells.size(),-1), queue{root};
+    parent[root] = root;
+    for (std::size_t head = 0; head < queue.size() && parent[center] < 0; ++head) {
+        const int i = queue[head];
+        for (int j : {i-1,i+1,i-width,i+width}) {
+            if (parent[j] != -1) continue;
+            parent[j] = fits(j) ? i : -2;
+            if (parent[j] >= 0) queue.push_back(j);
+        }
+    }
+    if (parent[center] < 0) return {};
+
+    std::vector<Vec3> path;
+    for (int i = root; i != center;) {
+        int next = center;
+        while (next != i && !reachable(next)) next = parent[next];
+        if (next == i) return {};
+        i = next;
+        start = position(i);
+        path.push_back(start);
+    }
+    return path;
+}
+
 // A frontier is a stretch of unseen space just beyond the swept footprint.
 // Count its width along each edge, stopping at walls even for a narrow slit.
 int Navigation::frontier(int i, int step) const {
     const int across = std::abs(step) == 1 ? width : 1;
     int best = 0, opening = 0;
     for (int j = -margin; j <= margin; ++j) {
-        const auto score = cells[i+(margin+1)*step+j*across].score;
-        opening = score >= 0 && score < confirmed ? opening+1 : 0;
+        const auto& c = cells[i+(margin+1)*step+j*across];
+        opening = !c.blocked() && !c.open() ? opening+1 : 0;
         best = std::max(best,opening);
     }
     return best;
@@ -171,7 +278,7 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
                 // unknown edge. Longer paths still pay for backtracking.
                 const double weight = opening*std::min(distance,maxStep)/(2+distance);
                 result.push_back({position(shortcut[i]),goal,direction,
-                                  cells[i].score == flown ? 0.25*weight : weight});
+                                  cells[i].flown ? 0.25*weight : weight});
             }
         }
     }

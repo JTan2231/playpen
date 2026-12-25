@@ -192,7 +192,8 @@ int roomReport(const Scenario* preset, bool capture = false) {
         std::printf("Search ended after %d visit%s (%s, cutoff %g%%)\n",
                     visits,visits == 1 ? "" : "s",reason,100*room.minGain);
         std::printf("Total flight %.1f s",s.time());
-        if (s.returning()) std::printf(", including %.1f s to return to the pad",s.returnDuration()*Scene::dt);
+        if (host.route().holding) std::printf(", holding because the route home is blocked");
+        else if (s.returning()) std::printf(", including %.1f s to return to the pad",s.returnDuration()*Scene::dt);
         std::putchar('\n');
     }
     return 0;
@@ -336,6 +337,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
         ViewInput input;
         if (!useTerminal && !window.poll(input)) break;
         if (input.swapViews && run.scene.network) renderer.swapViews();
+        if (input.toggleMap && run.scene.guided()) renderer.toggleMap();
         const Color* pixels = run.frame(renderer);
         if (useTerminal) terminal(pixels,run.scene);
         else if (!window.present(pixels)) break;
@@ -561,6 +563,7 @@ int main(int argc, char** argv) try {
               "For both indoor scenarios, --headless reports motor commands, new samples and the host's current view score.\n"
               "Guided flights also report new candidates per visit and the reason the search ended.\n"
               "Both indoor flights show a live Gaussian preview. Press G in the window to swap it with the floor plan.\n"
+              "During guided flight, press M to switch between the floor plan and the host's occupancy grid.\n"
               "The full Gaussian viewer opens after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",

@@ -38,6 +38,10 @@ public:
              int cameraPeriod = framePeriod);
     std::optional<Sample<Motors>> receive(const QuadPacket& packet);
     bool guided() const { return navigation.has_value(); }
+    Estimate estimate() const { return scan.estimate(); }
+    Navigation::Occupancy occupancy(sim::Vec3 p) const {
+        return navigation ? navigation->occupancy(p) : Navigation::Occupancy::unknown;
+    }
     const SurveyRoute& route() const { return survey; }
     int frames() const { return scan.frames(); }
     int score() const { return currentScore; }
@@ -49,6 +53,7 @@ public:
 
 private:
     RoomScan scan;
+    MapFrame controlFrame;
     CameraMount lens;
     int cameraPeriod = framePeriod;
     Discovery history;
