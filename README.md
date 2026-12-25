@@ -26,5 +26,4 @@ The demo loops. Press **Q** or **Escape** in the window, or **Ctrl+C** in the te
 | `./playpen --frame 10 > shot.ppm` | Render the scene at 10 seconds to a binary PPM |
 | `./playpen --headless` | Run one cycle at full speed and print measurements |
 | `make bench` | Time 100 cycles of physics and control without graphics |
-| `make test` | Run contact, vehicle, sensor, motor fault, choreography, network, reconstruction and rendering tests |
 | `make clean` | Remove the executable and build products |
