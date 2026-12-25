@@ -10,9 +10,10 @@ using sim::Vec3;
 
 constexpr double cell = Navigation::resolution;
 constexpr int margin = 5; // 0.625 m for rotor reach and tracking error.
+constexpr int lookahead = 2*margin; // One footprint beyond the cleared edge.
 // The grid spans 96 metres in each direction from launch.
 constexpr double reach = 96;
-constexpr int radius = int(reach/cell)+margin+2;
+constexpr int radius = int(reach/cell)+margin+lookahead+2;
 constexpr int width = 2*radius+1, center = radius*width+radius;
 
 constexpr double clearance = 0.25; // Half-height of the flight band.
@@ -60,14 +61,15 @@ std::optional<Vec3> Navigation::track(Vec3 p) {
     return position(root);
 }
 
-void Navigation::project(const Gaussian& g, int change) {
+void Navigation::project(const Gaussian& g, int views, int change) {
     const Vec3 p = g.center;
     if (!inside(p)) return;
     const double dz = extent(g,2);
     if (p.z-dz > surveyAltitude+clearance) return;
     const bool low = p.z+dz < surveyAltitude-clearance;
-    // With a downward-looking camera, a wall may only be seen at its base.
-    if (low && std::abs(g.normal.z) >= 0.35) return;
+    // A downward camera often sees only the lower part of a wall. Avoid
+    // extending every vertical face of low furniture up to flight height.
+    if (low && (std::abs(g.normal.z) >= 0.35 || p.z < 0.75)) return;
 
     // Cover every cell intersecting the bounds. Rotor clearance is applied
     // separately in fits(), once for the entire footprint.
@@ -79,8 +81,9 @@ void Navigation::project(const Gaussian& g, int change) {
     for (int y = bottom; y <= top; ++y) {
         for (int x = left; x <= right; ++x) {
             auto& c = cells[center+y*width+x];
-            (low ? c.walls : c.obstacles) += change;
-            if (change > 0) c.views = 0; // Require fresh rays if this obstruction moves.
+            if (low) c.walls += change;
+            else c.obstacles += views >= 3 ? 2*change : change;
+            if (change > 0 && c.blocked()) c.views = 0; // Require fresh rays if this obstruction moves.
         }
     }
 }
@@ -94,14 +97,14 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
     // Replace the old footprint before tracing rays. Counts retain overlapping
     // splats, including those outside this camera's field of view.
     for (const auto& update : changes) {
-        if (update.previous) project(*update.previous,-1);
-        project(update.current,1);
+        if (update.previous) project(*update.previous,update.views-1,-1);
+        project(update.current,update.views,1);
     }
     if (!inside(origin)) return;
 
-    // Use measured lines of sight, never a ray to an averaged map center.
-    // Near-level rays traverse the flight band directly. Also retain the
-    // projected rays to low tops during ascent for the stationary panorama.
+    // Use measured lines of sight, including those to the lower part of
+    // a wall. The segment up to a blocked endpoint is useful evidence of
+    // free space. trace() stops at the first obstruction in the grid.
     std::vector<int> touched;
     for (const auto& update : changes) {
         const auto& g = update.current;
@@ -109,12 +112,12 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
         if (!inside(hit)) continue;
         const bool level = std::abs(origin.z-surveyAltitude) <= clearance &&
                            std::abs(hit.z-surveyAltitude) <= clearance;
-        const bool below = g.normal.z >= 0.8 && hit.z < origin.z &&
+        const bool below = hit.z < origin.z &&
                            g.center.z+extent(g,2) < surveyAltitude-clearance;
         if (!level && !below) continue;
         const int i = index(hit);
         auto& end = cells[i];
-        if (end.endpoint || (!level && end.blocked())) continue;
+        if (end.endpoint) continue;
         if (!end.rays) touched.push_back(i);
         end.endpoint = true;
         trace(origin,hit,touched);
@@ -226,17 +229,20 @@ std::vector<Vec3> Navigation::pathHome(Vec3 start) const {
     return path;
 }
 
-// A frontier is a stretch of unseen space just beyond the swept footprint.
-// Count its width along each edge, stopping at walls even for a narrow slit.
+// Look for a substantial unseen area beyond the swept footprint. Count
+// only up to the first obstacle in each column, ignoring small gaps in
+// otherwise well-observed surfaces.
 int Navigation::frontier(int i, int step) const {
     const int across = std::abs(step) == 1 ? width : 1;
-    int best = 0, opening = 0;
+    int unknown = 0;
     for (int j = -margin; j <= margin; ++j) {
-        const auto& c = cells[i+(margin+1)*step+j*across];
-        opening = !c.blocked() && !c.open() ? opening+1 : 0;
-        best = std::max(best,opening);
+        for (int k = margin+1; k <= margin+lookahead; ++k) {
+            const auto& c = cells[i+k*step+j*across];
+            if (c.blocked()) break;
+            if (!c.open()) ++unknown;
+        }
     }
-    return best;
+    return 2*unknown >= (2*margin+1)*lookahead ? unknown : 0;
 }
 
 Vec3 Navigation::Route::opening() const {
@@ -266,7 +272,7 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
                 shortcut[j] = shortcut[i];
                 if (fits(j)) queue.push_back(j);
             }
-            if (distance < minTravel || shortcut[i] == root) continue;
+            if (length(goal-start) < minTravel || shortcut[i] == root) continue;
 
             // Different openings can share an approach. Keep all directions
             // until the search has matched them to previous observations.
@@ -274,9 +280,10 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
                 const int opening = frontier(i,step);
                 if (!opening) continue;
                 const auto direction = normalized(position(i+step)-goal);
-                // Prefer a full baseline over creeping along the nearest
-                // unknown edge. Longer paths still pay for backtracking.
-                const double weight = opening*std::min(distance,maxStep)/(2+distance);
+                // Prefer a full baseline looking into the opening. Longer
+                // paths and approaches from the side get less weight.
+                const double weight = opening*std::min(distance,maxStep)/(2+distance)
+                                      * (1 + 0.5*dot(normalized(goal-start),direction));
                 result.push_back({position(shortcut[i]),goal,direction,
                                   cells[i].flown ? 0.25*weight : weight});
             }
