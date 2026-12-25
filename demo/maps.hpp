@@ -26,7 +26,11 @@ constexpr double markRadius = 0.69;
 
 Map courseMap();
 constexpr std::uint32_t apartmentWood = 0xe6bb8b, apartmentRunner = 0x6ea9aa;
-Map apartmentMap();
+struct ApartmentTrash {
+    unsigned livingRoom = 0, kitchen = 0, bedroom = 0, bathroom = 0; // 0–100 per room
+};
+
+Map apartmentMap(ApartmentTrash trash = {});
 robots::SurfaceModel apartmentSurfaces();
 
 } // namespace demo

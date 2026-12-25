@@ -1,5 +1,6 @@
 #include "../demo/render.hpp"
 #include "../demo/routes.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <string_view>
@@ -87,6 +88,62 @@ static void appearance(const Scene& scene) {
     }
 }
 
+static void trashLevels(const Scene& clean) {
+    const auto first = clean.world.obstacles.size();
+    assert(apartmentMap({0,0,0,0}).obstacles.size() == first);
+    auto preset = *clean.scenario;
+    preset.room->trash = {100,100,100,100};
+    const Scene full(setupFor(&preset,true));
+    layout(full);
+    const auto& boxes = full.world.obstacles;
+    assert(boxes.size() > first);
+
+    // Each room contributes the same clutter whether alone or combined.
+    std::size_t total = first;
+    const double maxHeight = apartmentSurfaces().maxHeight;
+    auto same = [](const Box& a, const Box& b) {
+        return length(a.center-b.center) < 1e-9 && length(a.half-b.half) < 1e-9;
+    };
+    auto check = [&](unsigned ApartmentTrash::*level, std::size_t index) {
+        const auto& room = clean.indoor.spaces[index];
+        ApartmentTrash trash{};
+        trash.*level = 50;
+        const auto half = apartmentMap(trash).obstacles;
+        trash.*level = 100;
+        const auto alone = apartmentMap(trash).obstacles;
+        assert(first < half.size() && half.size() < alone.size());
+        assert(std::equal(half.begin()+first,half.end(),alone.begin()+first,same));
+        total += alone.size()-first;
+        for (std::size_t i = first; i < alone.size(); ++i) {
+            const auto& box = alone[i];
+            assert(box.center.z+box.half.z <= maxHeight+1e-9);
+            for (int axis = 0; axis < 3; ++axis) {
+                assert(box.half[axis] > 0);
+                assert(std::abs(box.center[axis]-room.center[axis])+box.half[axis] <= room.half[axis]+1e-9);
+            }
+            assert(std::any_of(boxes.begin()+first,boxes.end(),[&](const Box& b) { return same(box,b); }));
+        }
+    };
+    check(&ApartmentTrash::livingRoom,0);
+    check(&ApartmentTrash::kitchen,2);
+    check(&ApartmentTrash::bedroom,3);
+    check(&ApartmentTrash::bathroom,4);
+    assert(total == boxes.size());
+
+    auto clutter = [&](Vec3 center, Vec3 half) {
+        return std::any_of(boxes.begin()+first,boxes.end(),[&](const Box& box) {
+            return intersects(box,{center,half});
+        });
+    };
+    assert(clutter({-2.55,2.1,0.5},{1.1,0.7,0.5})); // Desk
+    assert(clutter({-5.2,2.2,0.48},{1.15,0.34,0.01})); // Couch seats
+    assert(clutter({-5.2,1.29,0.3},{1.3,0.55,0.3})); // Coffee table
+    assert(clutter({3.85,2.46,0.94},{2.06,0.39,0.01})); // Kitchen counter
+    assert(clutter({4.34,-0.66,1.01},{1.16,0.57,0.01})); // Island
+    assert(clutter({-3.625,5,0.01},{2.375,2,0.01})); // Bedroom floor
+    assert(clutter({1.56,9.16,0.94},{0.425,0.37,0.01})); // Vanity
+}
+
 int main() {
     const auto* preset = findScenario("apartment");
     assert(preset && preset->room && !preset->hasFault());
@@ -94,6 +151,7 @@ int main() {
     assert(!scene.hasRover() && scene.network && !scene.guided());
     layout(scene);
     appearance(scene);
+    trashLevels(scene);
 
     std::vector<std::string_view> visits;
     while (scene.ticks < scene.endTick()) {

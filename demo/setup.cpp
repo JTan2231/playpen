@@ -14,7 +14,7 @@ Setup setupFor(const Scenario* scenario, bool cameraOnly) {
         MapSource map = room.map;
         auto plan = survey;
         if (room.apartment) {
-            map = apartmentMap;
+            map = [trash = room.trash] { return apartmentMap(trash); };
             plan.surfaces = apartmentSurfaces();
             if (!room.guided) plan.trajectory = apartmentTour;
         }

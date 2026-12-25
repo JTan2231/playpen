@@ -136,6 +136,10 @@ int roomReport(const Scenario* preset, bool capture = false) {
     if (room.apartment) {
         std::printf("Apartment %s: %zu rooms, %zu hallway, camera %g deg down\n",
                     room.guided ? "survey" : "tour",s.indoor.spaces.size()-halls,halls,room.cameraAngle);
+        const auto& trash = room.trash;
+        if (trash.livingRoom || trash.kitchen || trash.bedroom || trash.bathroom)
+            std::printf("Trash levels (0-100): living room %u, kitchen %u, bedroom %u, bathroom %u\n",
+                        trash.livingRoom,trash.kitchen,trash.bedroom,trash.bathroom);
     } else {
         std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n",
                     room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
@@ -357,11 +361,20 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         int consumed = 2;
         const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise";
         const bool layout = name == "--seed" || name == "--spaces";
+        unsigned* trashLevel = nullptr;
+        if (name == "--living-room-trash") trashLevel = &room.trash.livingRoom;
+        else if (name == "--kitchen-trash") trashLevel = &room.trash.kitchen;
+        else if (name == "--bedroom-trash") trashLevel = &room.trash.bedroom;
+        else if (name == "--bathroom-trash") trashLevel = &room.trash.bathroom;
+        if (trashLevel && !room.apartment) {
+            std::fprintf(stderr,"Use %s with --scenario apartment.\n",argv[1]);
+            return false;
+        }
         if (layout && room.apartment) {
             std::fprintf(stderr,"The apartment has a fixed layout. Use %s with --scenario room.\n",argv[1]);
             return false;
         }
-        if (noiseLevel || layout || name == "--quad-network" || name == "--host-network") {
+        if (trashLevel || noiseLevel || layout || name == "--quad-network" || name == "--host-network") {
             std::uint32_t number;
             const auto* end = value + std::strlen(value);
             const auto parsed = std::from_chars(value,end,number);
@@ -369,7 +382,13 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 std::fprintf(stderr,"Expected an unsigned integer after %s.\n",argv[1]);
                 return false;
             }
-            if (noiseLevel) {
+            if (trashLevel) {
+                if (number > 100) {
+                    std::fprintf(stderr,"Expected %s from 0 to 100.\n",argv[1]);
+                    return false;
+                }
+                *trashLevel = number;
+            } else if (noiseLevel) {
                 if (number < 1 || number > 100) {
                     std::fprintf(stderr,"Expected %s from 1 to 100.\n",argv[1]);
                     return false;
@@ -503,6 +522,11 @@ int main(int argc, char** argv) try {
               "Options for --scenario room only\n"
               "  --seed N                             Reproduce a random layout and camera angle.\n"
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
+              "Options for --scenario apartment only (trash levels from 0 to 100, default 0)\n"
+              "  --living-room-trash N                Around the desk and coffee table and on the couch.\n"
+              "  --kitchen-trash N                    On the kitchen counters.\n"
+              "  --bedroom-trash N                    On the bedroom floor.\n"
+              "  --bathroom-trash N                   On the bathroom counter.\n"
               "Options for --scenario room or --scenario apartment (quadcopter only)\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
               "                                       Apartment defaults to 40 degrees on the tour, 52 with --guided.\n"

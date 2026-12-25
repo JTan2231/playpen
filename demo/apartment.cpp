@@ -1,5 +1,7 @@
 #include "maps.hpp"
 #include "paint.hpp"
+#include <initializer_list>
+#include <random>
 #include <utility>
 
 namespace demo {
@@ -34,6 +36,8 @@ constexpr Color tile = 0xe6e9de, stone = 0xc8d6d4, grout = 0x9dafae;
 constexpr Color border = 0x3c747f, rug = 0xcb7554, weave = 0xffdbad;
 constexpr Color walnut = 0x875134, wood = 0xd78746, ink = 0x253348, cream = 0xfff3db;
 constexpr Color sea = 0x318588, mint = 0x69bcad, gold = 0xffb341, blue = 0x5073a3;
+constexpr Color kraft = 0xc18b55, cardboard = 0xe2b47a, tape = 0xf6d796;
+constexpr Color charcoal = 0x29303f, slate = 0x465872, plastic = 0xc3d3e0;
 
 Color floorColor(std::size_t room, double x, double y) {
     if (room == hall) {
@@ -98,13 +102,31 @@ Color wallColor(const Wall& wall, int axis, Vec3 p, Vec3 h) {
 }
 
 // Small surface details stay on a single collision shape, even for the keys.
-enum class Detail { plain, monitor, keyboard, piano, burners, basin, bowl };
+enum class Detail { plain, monitor, keyboard, piano, burners, basin, bowl, carton, bag };
 struct Finish {
     Color color;
     Detail detail;
 };
 
 Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
+    if (finish.detail == Detail::carton) {
+        // Packing tape wraps over the short ends. A label sits beside the seam.
+        const int across = h.x < h.y ? 0 : 1;
+        const double u = p[across]/h[across], v = p[1-across]/h[1-across];
+        if (axis == 2 && std::abs(u-0.56) < 0.24 && std::abs(v+0.4) < 0.31)
+            return std::abs(u-0.61) < 0.05 && std::abs(v+0.4) < 0.2 ? ink : white;
+        if (std::abs(u) < 0.18 && p.z > 0.38*h.z)
+            return axis == 2 && std::abs(u) < 0.02 ? walnut : tape;
+    }
+    if (finish.detail == Detail::bag) {
+        // Narrow, uneven reflections run up the sides toward the tie.
+        const double u = p.x/h.x, v = p.y/h.y;
+        const double across = axis == 2 ? (std::abs(u) > std::abs(v) ? v : u) : p[1-axis]/h[1-axis];
+        const double fold = across + 0.08*p.z/h.z;
+        if (std::abs(across) > 0.78) return mix(finish.color,0x101825,0.25);
+        if (std::abs(fold+0.42) < 0.10 || std::abs(fold-0.26) < 0.045)
+            return mix(finish.color,white,0.23);
+    }
     if (finish.detail == Detail::monitor && axis == 1 && p.y < 0) {
         const double u = p.x/h.x, v = p.z/h.z;
         if (std::abs(u) < 0.93 && std::abs(v) < 0.88)
@@ -238,16 +260,90 @@ struct Furniture {
         add({1.89,7.78,0},{0.27,0.54,0.79},white);
         add({1.45,7.78,0},{0.61,0.49,0.42},white,Detail::bowl);
     }
+
+    void bag(Vec3 base, Vec3 size, Color color) {
+        // Taper the sack toward a cinched neck and a short, flared knot.
+        auto layer = [&](double width, double height) {
+            const double h = height*size.z;
+            add(base,{width*size.x,width*size.y,h},color,Detail::bag);
+            base.z += h;
+        };
+        layer(0.82,0.09);
+        layer(1.00,0.38);
+        base.x += 0.07*size.x;
+        layer(0.78,0.16);
+        layer(0.48,0.12);
+        add(base,{0.24*size.x,0.22*size.y,0.10*size.z},gold);
+        base.z += 0.10*size.z;
+        add(base,{0.39*size.x,0.19*size.y,0.15*size.z},color);
+    }
+
+    struct Area {
+        Vec3 base; // Center of the supporting surface.
+        double width, depth, maxItemWidth;
+    };
+
+    void scatter(RoomIndex room, unsigned level, unsigned capacity, std::initializer_list<Area> areas) {
+        if (!level) return;
+        // Replay each room's own sequence so increasing a level only adds items.
+        std::mt19937 rng(room);
+        auto random = [&](double lo, double hi) { return lo+(hi-lo)*rng()/(rng.max()+1.0); };
+        const unsigned count = (std::min(level,100u)*capacity+99)/100;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& area = areas.begin()[i%areas.size()];
+            const bool sack = rng()%3 != 0;
+            for (int attempt = 0; attempt < 150; ++attempt) {
+                const double width = area.maxItemWidth*random(0.45,1);
+                const double height = width*(sack ? random(1.0,1.3) : random(0.35,0.85));
+                Vec3 size{width,width*random(0.68,1),std::min(height,maxCartonHeight-area.base.z)};
+                if (rng()%2) std::swap(size.x,size.y);
+                Vec3 base = area.base;
+                base.x += random(-0.5,0.5)*(area.width-size.x);
+                base.y += random(-0.5,0.5)*(area.depth-size.y);
+                // Leave a small gap between items, but allow contact with the surface.
+                const Vec3 center = base+Vec3{0,0,size.z/2};
+                auto overlaps = [&](const sim::Box& box) {
+                    const Vec3 d = center-box.center, reach = box.half+size/2;
+                    return std::abs(d.x) < reach.x+0.01 && std::abs(d.y) < reach.y+0.01 &&
+                           std::abs(d.z) < reach.z-1e-9;
+                };
+                if (std::any_of(boxes.begin(),boxes.end(),overlaps)) continue;
+                if (sack) {
+                    constexpr Color colors[] = {charcoal,slate,plastic};
+                    bag(base,size,colors[rng()%3]);
+                } else add(base,size,rng()%2 ? kraft : cardboard,Detail::carton);
+                break;
+            }
+        }
+    }
+
+    void clutter(ApartmentTrash trash) {
+        scatter(living,trash.livingRoom,30,{
+            {{-5.2,2.2,0.47},2.32,0.68,0.52},  // Sofa seats
+            {{-2.5,1.58,0},2.0,0.92,0.50},     // Either side of the desk chair
+            {{-6.34,1.23,0},0.84,1.18,0.49},   // Left of the coffee table
+            {{-2.55,2.44,0.76},1.92,0.8,0.33}, // Desktop
+            {{-4.0,1.42,0},0.94,0.84,0.49},    // Right of the coffee table
+            {{-5.2,1.29,0.43},1.42,0.58,0.31}  // Coffee table
+        });
+        scatter(kitchen,trash.kitchen,26,{
+            {{3.85,2.46,0.93},4.12,0.78,0.40}, // Counter, avoiding the sink and stove
+            {{4.34,-0.66,1},2.32,1.14,0.40}    // Island
+        });
+        scatter(bedroom,trash.bedroom,26,{{{-3.75,4.95,0},4.16,3.5,0.64}});
+        scatter(bathroom,trash.bathroom,10,{{{1.56,9.16,0.93},0.85,0.74,0.24}});
+    }
 };
 
 } // namespace
 
 robots::SurfaceModel apartmentSurfaces() {
     return {{apartmentWood,maple,plank,tile,stone,grout,apartmentRunner,border,rug,weave},
-            {walnut,wood,ink,cream,sea,mint,gold,blue,white},1.4};
+            {walnut,wood,ink,cream,sea,mint,gold,blue,white,kraft,cardboard,tape,charcoal,slate,plastic},
+            maxCartonHeight};
 }
 
-Map apartmentMap() {
+Map apartmentMap(ApartmentTrash trash) {
     Map map;
     auto& layout = map.indoor;
     floorPlan(layout);
@@ -256,6 +352,7 @@ Map apartmentMap() {
     furniture.livingRoom();
     furniture.kitchenette();
     furniture.backRooms();
+    furniture.clutter(trash);
 
     map.appearance.obstacleTexture =
         [spaces = layout.spaces, walls = layout.walls, first = layout.firstBox, finishes = std::move(furniture.finishes)]
