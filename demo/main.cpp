@@ -330,6 +330,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
     while (!quit) {
         ViewInput input;
         if (!useTerminal && !window.poll(input)) break;
+        if (input.swapViews && run.scene.network) renderer.swapViews();
         const Color* pixels = run.frame(renderer);
         if (useTerminal) terminal(pixels,run.scene);
         else if (!window.present(pixels)) break;
@@ -541,7 +542,8 @@ int main(int argc, char** argv) try {
               "  --min-gain PCT                       Stop at 0 to 100%% of the baseline discovery rate. Enables guidance.\n"
               "                                       Defaults to %g%% in room and %g%% in apartment.\n"
               "For both indoor scenarios, --headless reports motor commands, new samples and the host's current view score.\n"
-              "The window opens the Gaussian viewer after landing. --splat writes that view as PPM.\n"
+              "Both indoor flights show a live Gaussian preview. Press G in the window to swap it with the floor plan.\n"
+              "The full Gaussian viewer opens after landing. --splat writes that view as PPM.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               IndoorSource::minSpaces,IndoorSource::maxSpaces,100*defaultMinGain,100*apartmentPreset.minGain);

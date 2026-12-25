@@ -198,6 +198,7 @@ bool Window::poll(ViewInput& input) {
                 case 'd': case 'D': input.panX += step; break;
                 case 'w': case 'W': input.panY -= step; break;
                 case 's': case 'S': input.panY += step; break;
+                case 'g': case 'G': input.swapViews = !input.swapViews; break;
                 case '+': case '=': case 0xffab: ++input.zoom; break;
                 case '-': case 0xffad: --input.zoom; break;
                 case 'r': case 'R': input = {}; input.reset = true; break;

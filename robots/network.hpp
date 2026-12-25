@@ -41,6 +41,8 @@ public:
     int score() const { return currentScore; }
     const Discovery& discovery() const { return scan.discovery(); }
     const SurveySearch& progress() const { return search; }
+    int previewTick() const { return scan.previewTick(); }
+    std::vector<Gaussian> preview() const { return scan.preview(); }
     std::vector<Gaussian> splats() const { return scan.splats(); }
 
 private:

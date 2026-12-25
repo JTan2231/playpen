@@ -1,6 +1,7 @@
 #include "render.hpp"
 #include "hud.hpp"
 #include "paint.hpp"
+#include "viewer.hpp"
 
 namespace demo {
 
@@ -28,10 +29,10 @@ void fitIndoor(Raster& r, const IndoorLayout& indoor) {
             hi.y = std::max(hi.y,p.y);
         }
     }
-    // Leave the right column for the onboard preview and telemetry.
-    r.scale = std::min(680/(hi.x-lo.x),470/(hi.y-lo.y));
-    r.originX = std::lround(732 - r.scale*(lo.x+hi.x));
-    r.originY = std::lround(610 - r.scale*(lo.y+hi.y));
+    // Leave space for the live scan, onboard camera and telemetry.
+    r.scale = std::min((overview.w-8)/(hi.x-lo.x),(overview.h-12)/(hi.y-lo.y));
+    r.originX = std::lround(2*overview.x + overview.w - r.scale*(lo.x+hi.x));
+    r.originY = std::lround(2*overview.y + overview.h - r.scale*(lo.y+hi.y));
 }
 
 // Cut down a back wall if a floor on its far side is close enough
@@ -215,10 +216,12 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
 }
 
 // On large floor plans the quad can be just a few pixels across.
-void highlightDrone(Color* image, const Raster& r, Vec3 position) {
+void highlightDrone(Color* image, const Raster& r, Vec3 position, Panel panel) {
     const Vec3 p = r.project(position);
-    const int x = std::lround(p.x/2), y = std::lround(p.y/2);
-    const int radius = std::max(11,int(0.54*r.scale)+2);
+    const double ratio = double(panel.w)/overview.w;
+    const int x = panel.x + std::lround((p.x/2-overview.x)*ratio);
+    const int y = panel.y + std::lround((p.y/2-overview.y)*ratio);
+    const int radius = std::max(9,int(0.54*r.scale*ratio)+2);
     if (x <= radius || x >= width-radius-1 || y <= radius || y >= height-radius-1) return;
     for (int sx : {-1,1}) for (int sy : {-1,1}) {
         for (int j = -1; j <= 6; ++j) for (int i = -1; i <= 6; ++i) {
@@ -262,6 +265,34 @@ Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*
     if (!scene.indoor.spaces.empty()) fitIndoor(raster,scene.indoor);
     ground(raster,scene);
     raster.resolve(background.data(), 0, 0, width, height);
+}
+
+void Renderer::indoorViews(const Scene& scene) {
+    const auto panel = expanded ? overview : inset;
+    const int tick = scene.network ? scene.network->host().previewTick() : -1;
+    // The flight keeps its normal frame rate. Refit and rasterize only
+    // when the host has fused more data, at most four times per second.
+    if (scanPixels.size() != std::size_t(panel.w*panel.h) || tick < scanTick ||
+        scene.ticks < refreshTick || (tick != scanTick && scene.ticks-refreshTick >= Scene::hz/4)) {
+        const auto model = tick < 0 ? std::vector<Gaussian>{} : scene.network->host().preview();
+        SplatViewer::preview(scanPixels,panel.w,panel.h,model);
+        scanCount = model.size();
+        scanTick = tick;
+        refreshTick = scene.ticks;
+    }
+    if (expanded) {
+        // Copy the flight view into the inset before covering it with the scan.
+        for (int y = 0; y < inset.h; ++y) {
+            const int v = overview.y + (2*y+1)*overview.h/(2*inset.h)-1;
+            for (int x = 0; x < inset.w; ++x) {
+                const int u = overview.x + (2*x+1)*overview.w/(2*inset.w)-1;
+                const Color* p = pixels.data()+v*width+u;
+                pixels[(inset.y+y)*width+inset.x+x] = average(p[0],p[1],p[width],p[width+1]);
+            }
+        }
+    }
+    for (int y = 0; y < panel.h; ++y)
+        std::copy_n(scanPixels.data()+y*panel.w,panel.w,pixels.data()+(panel.y+y)*width+panel.x);
 }
 
 // The camera and scenery never move. Save and restore only the patches
@@ -322,8 +353,10 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
         std::copy_n(src,n,row);
         src += n;
     });
-    if (!scene.hasRover()) highlightDrone(pixels.data(),raster,scene.drone().position);
-    telemetry(pixels.data(),scene);
+    if (scene.scenario && scene.scenario->room) indoorViews(scene);
+    if (!scene.hasRover())
+        highlightDrone(pixels.data(),raster,scene.drone().position,expanded ? inset : overview);
+    telemetry(pixels.data(),scene,expanded,scanCount);
     return pixels.data();
 }
 

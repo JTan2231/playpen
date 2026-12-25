@@ -6,6 +6,7 @@
 #include "splat.hpp"
 #include <deque>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace robots {
@@ -24,6 +25,8 @@ public:
     const Navigation& map() const { return navigation; }
     Viewpoint nextView(std::optional<Viewpoint> start = {}) const;
     int viewScore() const;
+    int previewTick() const { return live.lastTick; }
+    std::vector<Gaussian> preview() const { return live.splats(); }
     std::vector<Gaussian> splats() const;
 
 private:
@@ -41,6 +44,21 @@ private:
         Color color;
         std::vector<int> pixels;
     };
+    struct Fusion {
+        struct Cell {
+            sim::Vec3 sum, normal;
+            Color color = 0;
+            double footprint = 0;
+            int tick = -1, views = 0;
+        };
+        explicit Fusion(double spacing) : spacing(spacing) {}
+        void observe(const Patch& patch, sim::Vec3 point, int sign, double footprint);
+        std::vector<Gaussian> splats() const;
+
+        double spacing;
+        int lastTick = -1;
+        std::unordered_map<std::uint64_t,Cell> cells;
+    };
 
     CameraMount lens;
     Estimate pose{localStart};
@@ -50,6 +68,8 @@ private:
 
     Discovery survey;
     Navigation navigation;
+    static constexpr double spacing = 0.035;
+    Fusion live{2*spacing};
 
     bool reconstruct();
     template<class F>

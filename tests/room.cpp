@@ -1,6 +1,8 @@
 #include "../demo/routes.hpp"
 #include "ground_truth.hpp"
 #include "../demo/render.hpp"
+#include "../demo/hud.hpp"
+#include "../demo/viewer.hpp"
 #include "../demo/paint.hpp"
 #include "../robots/network.hpp"
 #include <cassert>
@@ -58,8 +60,26 @@ static void layout(Scenario preset) {
     Renderer display(scene);
     const auto* frame = display.frame(scene);
     const std::vector<Color> initial(frame, frame + width*height);
+    auto checkScan = [&](Panel panel) {
+        const auto model = scene.network->host().preview();
+        std::vector<Color> expected;
+        SplatViewer::preview(expected,panel.w,panel.h,model);
+        const auto* image = display.frame(scene);
+        for (int y = 0; y < panel.h; ++y) {
+            const auto row = expected.begin()+y*panel.w;
+            assert(std::equal(row,row+panel.w,image+(panel.y+y)*width+panel.x));
+        }
+        return model.size();
+    };
+    while (scene.ticks < 4*Scene::hz) scene.step();
+    const auto firstScan = checkScan(inset);
+    assert(firstScan > 0);
+    display.swapViews();
+    assert(checkScan(overview) == firstScan);
     while (scene.ticks < 8*Scene::hz) scene.step();
-    assert(!std::equal(initial.begin(),initial.end(),display.frame(scene)));
+    assert(checkScan(overview) > firstScan);
+    display.swapViews();
+    checkScan(inset);
     assert(std::equal(initial.begin(),initial.end(),display.frame(replay)));
 }
 
@@ -263,6 +283,7 @@ static void lostLink(Scenario preset) {
         Scene idle(&preset);
         while (idle.ticks < Scene::hz) idle.step();
         assert(idle.network->stats().commands == 0);
+        assert(idle.network->host().preview().empty());
         assert(idle.quad.outputs.speed == Motors{});
         assert(length(idle.drone().position-roomStart) < 0.01);
     }

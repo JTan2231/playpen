@@ -9,7 +9,7 @@ namespace {
 
 using namespace sim;
 constexpr int w = RgbFrame::width, h = RgbFrame::height;
-constexpr double focal = w*0.5, spacing = 0.035;
+constexpr double focal = w*0.5;
 constexpr int requiredViews = 3;
 
 // Homogeneous pixel coordinates. Division by the forward component
@@ -231,13 +231,14 @@ bool RoomScan::reconstruct() {
             if ((i%w)%2 == 0 && (i/w)%2 == 0) patches.back().pixels.push_back(i);
     }
 
-    // Score only this keyframe, using plane consensus available so far.
-    // A coarser pixel stride suffices for the 10 cm discovery cells.
+    // Fuse each keyframe once for the live preview, using the same
+    // coarser samples and current plane consensus as discovery.
     survey.beginView(ref.origin,ref.rotation);
     bool usable = false;
-    sampleSurfaces(first,4,[&](const Patch& patch, Vec3 point, int sign, double) {
+    sampleSurfaces(first,4,[&](const Patch& patch, Vec3 point, int sign, double footprint) {
         usable = true;
         survey.observe(point,patch.axis,sign);
+        live.observe(patch,point,sign,footprint);
     });
     return usable;
 }
@@ -280,36 +281,31 @@ void RoomScan::sampleSurfaces(std::size_t first, int stride, F emit) const {
             const double distance = offset/r[axis];
             if (distance < 0.4 || distance > 14) continue;
             const Vec3 point = patch.origin + distance*r;
-            // Project the area of a 2x2 pixel sample onto its plane.
-            const double step = 2*distance/focal;
+            // Project the area of one sample onto its plane.
+            const double step = stride*distance/focal;
             emit(patch,point,offset > 0 ? -1 : 1,step*step/std::abs(r[axis]));
         }
     }
 }
 
-std::vector<Gaussian> RoomScan::splats() const {
-    struct Cell {
-        Vec3 sum, normal;
-        Color color = 0;
-        double footprint = 0;
-        int tick = -1, views = 0;
-    };
-    std::unordered_map<std::uint64_t,Cell> cells;
-    sampleSurfaces(0,2,[&](const Patch& patch, Vec3 point, int sign, double footprint) {
-        // Merge observations by position and orientation. Repeated
-        // pixels in one exposure count as only one independent vote.
-        std::uint64_t key = 2*patch.axis + (sign < 0);
-        for (int j = 0; j < 3; ++j)
-            key = (key << 16) | std::uint16_t(std::lround(point[j]/spacing));
-        auto& cell = cells[key];
-        if (cell.tick == patch.tick) return;
-        cell.tick = patch.tick;
-        cell.normal[patch.axis] = sign;
-        cell.sum += point;
-        cell.footprint += footprint;
-        cell.color = mix(cell.color,patch.color,1.0/++cell.views);
-    });
+void RoomScan::Fusion::observe(const Patch& patch, Vec3 point, int sign, double footprint) {
+    // Merge observations by position and orientation. Repeated
+    // pixels in one exposure count as only one independent vote.
+    std::uint64_t key = 2*patch.axis + (sign < 0);
+    for (int j = 0; j < 3; ++j)
+        key = (key << 16) | std::uint16_t(std::lround(point[j]/spacing));
+    auto& cell = cells[key];
+    if (cell.tick == patch.tick) return;
+    lastTick = cell.tick = patch.tick;
+    cell.normal[patch.axis] = sign;
+    cell.sum += point;
+    cell.footprint += footprint;
+    cell.color = mix(cell.color,patch.color,1.0/++cell.views);
+}
+
+std::vector<Gaussian> RoomScan::Fusion::splats() const {
     std::vector<Gaussian> result;
+    result.reserve(cells.size());
     for (const auto& entry : cells) {
         const Cell& c = entry.second;
         if (c.views < requiredViews) continue;
@@ -319,6 +315,15 @@ std::vector<Gaussian> RoomScan::splats() const {
         result.push_back({c.sum/c.views,c.normal,sigma,c.color,opacity});
     }
     return result;
+}
+
+std::vector<Gaussian> RoomScan::splats() const {
+    // Revisit all patches at full density with the final plane consensus.
+    Fusion model(spacing);
+    sampleSurfaces(0,2,[&](const Patch& patch, Vec3 point, int sign, double footprint) {
+        model.observe(patch,point,sign,footprint);
+    });
+    return model.splats();
 }
 
 } // namespace robots

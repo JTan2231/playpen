@@ -49,12 +49,26 @@ static void stereo(int shift, double depth) {
         // new surfaces appear, the idle flight plan keeps all motors off.
         network.step(tick,sensors);
         if (tick%framePeriod == 0) assert(network.stats().discovery == scan.viewScore());
+        if (tick == 7*framePeriod) {
+            // Two usable keyframes are insufficient, even with many pixels per cell.
+            assert(network.host().preview().empty());
+        }
         assert(network.command() && network.command()->tick == tick);
         assert(network.command()->value == Motors{});
     }
     assert(firstScore > scan.viewScore());
     assert(network.host().discovery().total() == scan.discovery().total());
     assert(network.stats().discovery == scan.viewScore());
+    assert(network.host().previewTick() == 6*framePeriod);
+    const auto preview = network.host().preview();
+    for (const auto& g : preview) {
+        if (g.color == 0xff0000)
+            assert(g.normal.x == -1 && std::abs(g.center.x-depth) < 0.04);
+    }
+    // The patch faces away from the default camera. It must still appear.
+    std::vector<Color> image;
+    SplatViewer::preview(image,256,168,preview);
+    assert(std::any_of(image.begin(),image.end(),[](Color c) { return (c >> 16) > 128; }));
     const auto model = scan.splats();
     int red = 0;
     for (const auto& g : model) {

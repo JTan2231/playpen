@@ -5,9 +5,13 @@
 #include "scene.hpp"
 #include "paint.hpp"
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace demo {
+
+struct Panel { int x, y, w, h; };
+constexpr Panel overview{28,92,672,441}, inset{738,92,256,168};
 
 inline void text(Color* image, int x, int y, const char* str, Color ink, int size = 2) {
     for (; *str && x+5*size <= width; ++str, x += 6*size) {
@@ -55,7 +59,7 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     return phase;
 }
 
-inline void telemetry(Color* image, const Scene& scene) {
+inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount) {
     using namespace robots;
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
@@ -114,56 +118,73 @@ inline void telemetry(Color* image, const Scene& scene) {
     if (preset && preset->room) {
         const auto& room = *preset->room;
         const auto& view = scene.quad.sensors.latest(camera).value;
-        constexpr int x = 738, y = 202, w = 256, h = 192;
+        const auto& wifi = room.wifi;
+        const auto scan = expanded ? overview : inset, plan = expanded ? inset : overview;
+        auto title = [&](Panel panel, const char* label, const char* detail) {
+            text(image,panel.x,68,label,aqua);
+            const int end = panel.x + inset.w;
+            text(image,end-6*int(std::strlen(detail)),72,detail,muted,1);
+        };
+        std::snprintf(number,sizeof number,"%zu/%zu VISITED",scene.spacesVisited(),scene.indoor.spaces.size());
+        title(plan,"FLOOR PLAN",number);
+        std::snprintf(number,sizeof number,"%zu GAUSSIANS",scanCount);
+        title(scan,"LIVE SPLAT",number);
         const auto halls = scene.indoor.hallCount(), rooms = scene.indoor.spaces.size()-halls;
-        text(image,x,84,"FLOOR PLAN",aqua);
-        const int n = std::snprintf(number,sizeof number,"%zu/%zu VISITED",
-                                    scene.spacesVisited(),scene.indoor.spaces.size());
-        text(image,x+w-6*n,88,number,muted,1);
-        rect(x,117,14,14,room.apartment ? apartmentWood : roomFloor);
+        rect(334,71,9,9,room.apartment ? apartmentWood : roomFloor);
         std::snprintf(number,sizeof number,"%zu ROOM%s",rooms,rooms == 1 ? "" : "S");
-        text(image,x+24,117,number,light);
-        rect(x+136,117,14,14,room.apartment ? apartmentRunner : hallFloor);
+        text(image,351,72,number,light,1);
+        rect(426,71,9,9,room.apartment ? apartmentRunner : hallFloor);
         std::snprintf(number,sizeof number,"%zu HALL%s",halls,halls == 1 ? "" : "S");
-        text(image,x+160,117,number,light);
-        rect(x,151,w,1,rule);
-        text(image,x,y-29,"ONBOARD CAMERA",aqua);
-        std::snprintf(number,sizeof number,"%d HZ",tickRate/scene.quad.sensors.config().cameraPeriod);
-        text(image,x+196,y-29,number,muted);
+        text(image,443,72,number,light,1);
+        rect(603,65,20,20,aqua);
+        text(image,608,68,"G",0x0e1722);
+        text(image,630,72,"SWAP VIEWS",light,1);
+
+        rect(inset.x-2,inset.y-2,inset.w+4,2,rule);
+        rect(inset.x-2,inset.y+inset.h,inset.w+4,2,rule);
+        rect(inset.x-2,inset.y,2,inset.h,rule);
+        rect(inset.x+inset.w,inset.y,2,inset.h,rule);
+        if (!scanCount) {
+            const bool offline = !scene.network || !wifi.connected();
+            const bool missing = !wifi.publishCamera || !wifi.publishImu;
+            const char* message = offline ? "HOST WIFI OFFLINE" : missing ? "NEEDS CAMERA AND IMU"
+                                 : "GATHERING VIEWS";
+            const int left = scan.x+scan.w/2-6*int(std::strlen(message));
+            text(image,left,scan.y+scan.h/2-7,message,offline || missing ? amber : muted);
+        }
+
+        constexpr int x = inset.x, y = 300, w = inset.w, h = 192;
+        text(image,x,275,"QUAD CAM",aqua);
+        const int n = std::snprintf(number,sizeof number,"%d HZ   %.1f DEG DOWN",
+                                    tickRate/scene.quad.sensors.config().cameraPeriod,room.cameraAngle);
+        text(image,x+w-6*n,279,number,muted,1);
         rect(x-2,y-2,w+4,h+4,rule);
         preview(image,view,x,y,w,h);
-        text(image,x,411,"MOUNT",muted);
-        std::snprintf(number,sizeof number,"%4.1f DEG DOWN",room.cameraAngle);
-        text(image,x+100,411,number,light);
 
         if (scene.network) {
-            const auto* network = &scene.network->stats();
-            const auto& wifi = room.wifi;
-            if (room.guided) {
-                if (network->lastGain >= 0)
-                    std::snprintf(number,sizeof number,"LAST RATE %.2f%%   CUTOFF %.2f%%",
-                                  100*network->lastGain,100*room.minGain);
-                else
-                    std::snprintf(number,sizeof number,"DISCOVERY RATE CUTOFF %.2f%%",100*room.minGain);
-                text(image,x,432,number,muted,1);
-            }
-            rect(x,447,w,1,rule);
-            text(image,x,467,"HOST WIFI",aqua);
-            if (wifi.connected()) text(image,x+148,467,"LOCAL TCP",muted);
-            else text(image,x+172,467,"OFFLINE",amber);
+            const auto& network = scene.network->stats();
+            text(image,x,508,"HOST WIFI",aqua);
+            if (wifi.connected()) text(image,x+148,508,"LOCAL TCP",muted);
+            else text(image,x+172,508,"OFFLINE",amber);
 
             auto count = [&](int offset, const char* label, int value, bool published) {
-                text(image,x+offset,501,label,muted,1);
+                text(image,x+offset,539,label,muted,1);
                 std::snprintf(number,sizeof number,"%d",value);
-                text(image,x+offset,519,published ? number : "OFF",published ? light : amber);
+                text(image,x+offset+72,535,published ? number : "OFF",published ? light : amber);
             };
-            count(0,"RGB FRAMES",network->camera,wifi.publishCamera);
-            count(136,"IMU SAMPLES",network->imu,wifi.publishImu);
-            std::snprintf(number,sizeof number,"DISCOVERY %d",network->discovery);
-            text(image,x,544,number,aqua,1);
+            count(0,"RGB FRAMES",network.camera,wifi.publishCamera);
+            count(126,"IMU SAMPLES",network.imu,wifi.publishImu);
+            std::snprintf(number,sizeof number,"DISCOVERY %d",network.discovery);
+            text(image,28,541,number,aqua,1);
             if (room.guided) {
-                std::snprintf(number,sizeof number,"%d MOTOR COMMANDS",network->commands);
-                text(image,x+128,544,number,aqua,1);
+                if (network.lastGain >= 0)
+                    std::snprintf(number,sizeof number,"LAST RATE %.2f%%   CUTOFF %.2f%%",
+                                  100*network.lastGain,100*room.minGain);
+                else
+                    std::snprintf(number,sizeof number,"DISCOVERY RATE CUTOFF %.2f%%",100*room.minGain);
+                text(image,186,541,number,muted,1);
+                std::snprintf(number,sizeof number,"%d MOTOR COMMANDS",network.commands);
+                text(image,532,541,number,aqua,1);
             }
         }
 

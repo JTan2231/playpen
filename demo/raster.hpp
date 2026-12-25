@@ -17,6 +17,12 @@ constexpr double ca = 0.9659258263, sa = 0.2588190451;
 constexpr double ce = 0.7547095802, se = 0.6560590290;
 constexpr Vec3 eye{sa*ce, -ca*ce, se};
 
+inline Color average(Color a, Color b, Color c, Color d) {
+    constexpr Color rb = 0xff00ff, g = 0x00ff00;
+    return ((((a&rb) + (b&rb) + (c&rb) + (d&rb)) >> 2) & rb) |
+           ((((a&g) + (b&g) + (c&g) + (d&g)) >> 2) & g);
+}
+
 inline Color shade(Color c, Vec3 normal) {
     const double light = 0.70 + 0.27*normal.z - 0.22*normal.x - 0.13*normal.y;
     return light <= 1 ? mix(0,c,light) : mix(c,0xffffff,light-1);
@@ -130,10 +136,7 @@ struct Raster {
             const Sample* src = samples.data() + 2*y*pitch;
             for (int x = left; x < right; ++x) {
                 const Sample* p = src + 2*x;
-                const Color a = p[0].rgb, b = p[1].rgb, c = p[pitch].rgb, d = p[pitch+1].rgb;
-                constexpr Color rb = 0xff00ff, g = 0x00ff00;
-                out[y*width+x] = ((((a&rb) + (b&rb) + (c&rb) + (d&rb)) >> 2) & rb) |
-                                 ((((a&g) + (b&g) + (c&g) + (d&g)) >> 2) & g);
+                out[y*width+x] = average(p[0].rgb,p[1].rgb,p[pitch].rgb,p[pitch+1].rgb);
             }
         }
     }
