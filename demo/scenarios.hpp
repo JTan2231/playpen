@@ -17,7 +17,8 @@ struct Room {
     bool apartment = false; // Use the fixed floor plan instead of the generated map.
     robots::WifiSettings wifi{};
     bool guided = false;
-    double minGain = robots::defaultMinGain;
+    // Long corridors can lead to new rooms after several quiet visits.
+    double minGain = 0;
     robots::SensorNoise noise{};
     unsigned actuatorNoise = robots::defaultActuatorNoise;
     ApartmentTrash trash{};
@@ -27,6 +28,7 @@ inline constexpr Room apartmentPreset = [] {
     Room room;
     room.apartment = true;
     room.guided = true;
+    room.minGain = robots::defaultMinGain;
     room.cameraAngle = 52; // See the floor through the end doorway.
     return room;
 }();

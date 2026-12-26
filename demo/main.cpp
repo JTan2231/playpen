@@ -600,7 +600,7 @@ int main(int argc, char** argv) try {
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               IndoorSource::minSpaces,IndoorSource::maxSpaces,SurveySearch::groupSize,
-              100*defaultMinGain,100*apartmentPreset.minGain);
+              100*Room{}.minGain,100*apartmentPreset.minGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {
