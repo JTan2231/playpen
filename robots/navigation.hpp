@@ -31,12 +31,14 @@ private:
         unsigned char views = 0, rays = 0;
         bool flown = false, endpoint = false;
 
-        bool blocked() const { return obstacles > 0 || (walls > 0 && !flown); }
+        // Two overlapping splats or a single three-view splat confirm a
+        // flight-band obstacle. Extrapolating a low wall needs a cluster.
+        bool blocked() const { return obstacles >= 2 || (walls >= 3 && !flown); }
         bool open() const { return !blocked() && (flown || views >= 2); }
     };
     std::vector<Cell> cells;
     int lastTick = -1;
-    void project(const Gaussian& g, int change);
+    void project(const Gaussian& g, int views, int change);
     void trace(sim::Vec3 origin, sim::Vec3 hit, std::vector<int>& touched);
     bool fits(int index) const;
     int frontier(int index, int step) const;

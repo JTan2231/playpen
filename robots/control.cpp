@@ -170,8 +170,17 @@ void SurveyRoute::nextLeg(int tick, std::optional<Vec3> position, std::optional<
 std::optional<Target> SurveyRoute::target(int tick) const {
     if (opening == SurveyStart::panorama && tick >= orbitStart && tick < orbitEnd) {
         constexpr Vec3 hover{0,0,surveyAltitude};
-        return transit(double(tick-orbitStart)/tickRate, {0,hover,0},
-                       {double(passTicks)/tickRate,hover,2*pi});
+        const int elapsed = tick-orbitStart;
+        const auto turn = transit(double(elapsed)/tickRate, {0,hover,0},
+                                  {double(passTicks)/tickRate,hover,2*pi});
+        // Yaw alone provides almost no parallax. Vary height within the
+        // launch column so each bearing can be reconstructed in depth.
+        constexpr Vec3 low{0,0,surveyAltitude-0.9};
+        const bool down = (elapsed/legTicks)%2 == 0;
+        const auto lift = transit(double(elapsed%legTicks)/tickRate,
+                                  {0,down ? hover : low,0},
+                                  {double(legTicks)/tickRate,down ? low : hover,0});
+        return Target{lift.position,lift.velocity,lift.acceleration,turn.yaw,turn.yawRate};
     }
     if (tick < orbitEnd) return surveyFlight(double(tick)/tickRate);
     if (holding) return Target{from.position,{},{},from.yaw,0};

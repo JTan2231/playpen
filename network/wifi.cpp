@@ -1,4 +1,5 @@
 #include "wifi.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -37,7 +38,10 @@ void transfer(int from, int to, const void* source, void* destination, std::size
     auto out = static_cast<const char*>(source);
     auto in = static_cast<char*>(destination);
     while (size) {
-        auto sent = ::send(from, out, size, flags);
+        // On macOS a large send can wait for the peer even with MSG_DONTWAIT.
+        // Both sockets run on this thread, so drain the frame in small chunks.
+        constexpr std::size_t chunk = 32*1024;
+        auto sent = ::send(from, out, std::min(size,chunk), flags);
         if (sent < 0 && errno == EINTR) continue;
         if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             pollfd pending{from, POLLOUT, 0};

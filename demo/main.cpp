@@ -2,6 +2,7 @@
 #include "render.hpp"
 #include "viewer.hpp"
 #include "window.hpp"
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -116,11 +117,21 @@ int roomReport(const Scenario* preset, bool capture = false) {
     const auto& room = *preset->room;
     const auto launchPosition = s.drone().position;
     double peak = 0, travel = 0;
+    // Observer only. Distinguish a brief doorway crossing from flight with
+    // the entire quad inside the space at survey height.
+    constexpr double inset = 0.6;
+    std::vector<int> interiorTicks(s.indoor.spaces.size());
     while (s.ticks < run.stop) {
         const auto previous = s.drone().position;
         run.advance(1);
         peak = std::max(peak,s.drone().position.z);
         travel += sim::length(s.drone().position - previous);
+        if (room.apartment && room.guided && std::abs(s.drone().position.z-surveyAltitude) <= 0.25) {
+            const auto& space = s.indoor.spaces[s.currentSpace];
+            const auto d = s.drone().position-space.center;
+            if (std::abs(d.x) < space.half.x-inset && std::abs(d.y) < space.half.y-inset)
+                ++interiorTicks[s.currentSpace];
+        }
     }
     if (capture) {
         auto viewer = run.viewer();
@@ -165,6 +176,18 @@ int roomReport(const Scenario* preset, bool capture = false) {
     }
     if (room.guided || room.apartment)
         std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
+    if (room.apartment && room.guided) {
+        std::printf("Time at survey height (at least %.2f m inside) and map points by space\n",inset);
+        for (std::size_t i = 0; i < interiorTicks.size(); ++i) {
+            const auto& space = s.indoor.spaces[i];
+            const auto count = std::count_if(model.begin(),model.end(),[&](const Gaussian& g) {
+                const auto d = g.center + roomPad - space.center;
+                return std::abs(d.x) < space.half.x && std::abs(d.y) < space.half.y &&
+                       std::abs(d.z) < space.half.z + 0.1; // Allow for floor depth uncertainty.
+            });
+            std::printf("  %-12s %5.1f s, %td Gaussians\n",space.name,interiorTicks[i]*Scene::dt,count);
+        }
+    }
     if (room.guided) {
         const auto& search = host.progress();
         const auto& groups = search.history();
