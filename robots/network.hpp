@@ -39,6 +39,7 @@ public:
     std::optional<Sample<Motors>> receive(const QuadPacket& packet);
     bool guided() const { return navigation.has_value(); }
     Estimate estimate() const { return scan.estimate(); }
+    const TrackingStats& tracking() const { return scan.tracking(); }
     Navigation::Occupancy occupancy(sim::Vec3 p) const {
         return navigation ? navigation->occupancy(p) : Navigation::Occupancy::unknown;
     }

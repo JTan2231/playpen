@@ -1,7 +1,7 @@
 #pragma once
 
 #include "camera.hpp"
-#include "imu.hpp"
+#include "vio.hpp"
 #include "mapping.hpp"
 #include <deque>
 #include <optional>
@@ -9,7 +9,7 @@
 
 namespace robots {
 
-// Rigid transform from continuous inertial odometry to the launch map.
+// Rigid transform from visual-inertial odometry to the launch map.
 struct MapFrame {
     sim::Vec3 offset;
     double yaw = 0;
@@ -22,7 +22,7 @@ struct MapFrame {
 // enter reconstruction. All published geometry is in the launch map.
 class RoomScan {
 public:
-    explicit RoomScan(CameraMount lens, sim::Vec3 start = {}) : lens(lens), local{start} {}
+    explicit RoomScan(CameraMount lens, sim::Vec3 start = {}) : lens(lens), vio(lens,start) {}
     struct Keyframe {
         int tick;
         sim::Vec3 origin;
@@ -32,9 +32,10 @@ public:
     std::optional<Keyframe> read(const Sample<ImuReading>& motion,
                                  const Sample<RgbFrame>* image);
     int frames() const { return frameCount; }
-    const Estimate& odometry() const { return local; }
+    const Estimate& odometry() const { return vio.estimate(); }
+    const TrackingStats& tracking() const { return vio.stats(); }
     const MapFrame& alignment() const { return frame; }
-    Estimate estimate() const { return frame.apply(local); }
+    Estimate estimate() const { return frame.apply(odometry()); }
     int previewTick() const { return live.tick(); }
     std::vector<Gaussian> preview() const { return live.splats(); }
     std::vector<Gaussian> splats() const { return model.splats(); }
@@ -47,8 +48,7 @@ private:
         RgbFrame image;
     };
     CameraMount lens;
-    Estimate local;
-    sim::Vec3 accelerationBias;
+    VisualOdometry vio;
     MapFrame frame;
     int frameCount = 0;
     std::deque<Exposure> views;

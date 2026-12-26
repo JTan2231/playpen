@@ -1,5 +1,4 @@
 #include "reconstruction.hpp"
-#include "vehicles.hpp"
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -37,7 +36,7 @@ struct Depth {
 };
 
 // In another exposure the homogeneous projection of a reference ray
-// at inverse depth d is a + d*b. The translation comes from the IMU.
+// at inverse depth d is a + d*b. Use the relative visual-inertial pose.
 struct Support {
     const RgbFrame& image;
     Quat rotation;
@@ -184,33 +183,15 @@ Estimate MapFrame::apply(Estimate local) const {
 
 std::optional<RoomScan::Keyframe> RoomScan::read(const Sample<ImuReading>& motion,
                                                 const Sample<RgbFrame>* image) {
-    const auto up = local.orientation.rotate({0,0,1});
-    const auto v = local.velocity;
-    const double dt = double(motion.tick-local.tick)/tickRate;
-    local.update(motion);
-    // Thrust acts along body Z at the start of the IMU interval. The
-    // remaining specific force measures drag and constrains horizontal
-    // velocity even when the map has no nearby landmarks.
-    if (dt > 0 && local.position.z > 0.3) {
-        const auto residual = local.orientation.rotate(motion.value.specificForce)
-                            + (Quadcopter::drag/Quadcopter::mass)*length(v)*v;
-        auto lateral = residual-dot(residual,up)*up;
-        lateral.z = 0;
-        // Correct speed and learn the slowly varying acceleration error.
-        // Drag is unreliable near hover and during contact impulses.
-        if (length(v) > 0.3 && length(lateral) < 0.2) {
-            accelerationBias += 0.6*dt*lateral;
-            local.velocity -= 4*dt*lateral;
-        }
-        local.velocity -= dt*accelerationBias;
-    }
+    vio.predict(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
-    if (image->tick <= local.frameTick || image->tick != local.tick) return std::nullopt;
-    local.frameTick = image->tick;
+    if (!vio.observe(*image)) return std::nullopt;
     ++frameCount;
+    const auto& local = odometry();
     const Vec3 origin = local.position + local.orientation.rotate(lens.offset);
-    // Keep the whole parallax window in odometry. A visual correction
-    // must never appear to be a baseline between two exposures.
+    // Reuse the corrected poses for triangulation. A common position
+    // correction must never look like a baseline between two exposures.
+    for (auto& view : views) vio.refine(view.tick,view.origin,view.rotation);
     if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;
     views.push_back({origin,local.orientation*lens.rotation,image->tick,image->value});
     if (views.size() < 5) return std::nullopt;
@@ -227,6 +208,7 @@ RoomScan::Keyframe RoomScan::reconstruct() {
         return Support(view.image,view.rotation,ref.origin-view.origin);
     };
     const Support left = support(views.front()), right = support(views.back());
+    const Support beforeRef = support(views[1]), afterRef = support(views[3]);
     const Quat predicted = frame.rotation();
     const Vec3 origin = predicted.rotate(ref.origin) + frame.offset;
     std::vector<Observation> observations;
@@ -276,6 +258,17 @@ RoomScan::Keyframe RoomScan::reconstruct() {
         const Vec3 plane = fit(matches,std::max(6,count/4));
         const Vec3 normal = -normalized(plane);
         if (dot(normal,normal) == 0) continue;
+        // Repeated textures can agree at both endpoints at the wrong
+        // depth. Check a sample across the region in both intermediate
+        // views before accepting individual pixels from it.
+        int supported = 0;
+        for (int i = 0; i < count; ++i) {
+            const int index = region[i*region.size()/count];
+            const Vec3 r = ray(index%w,index/w);
+            const double d = dot(plane,r);
+            if (d > 0 && beforeRef.sees(r,d,color) && afterRef.sees(r,d,color)) ++supported;
+        }
+        if (2*supported < count) continue;
         for (int index : region) {
             const int x = index%w, y = index/w;
             if (x%2 || y%2) continue;
