@@ -208,6 +208,7 @@ RoomScan::Keyframe RoomScan::reconstruct() {
         return Support(view.image,view.rotation,ref.origin-view.origin);
     };
     const Support left = support(views.front()), right = support(views.back());
+    const Support beforeRef = support(views[1]), afterRef = support(views[3]);
     const Quat predicted = frame.rotation();
     const Vec3 origin = predicted.rotate(ref.origin) + frame.offset;
     std::vector<Observation> observations;
@@ -257,6 +258,17 @@ RoomScan::Keyframe RoomScan::reconstruct() {
         const Vec3 plane = fit(matches,std::max(6,count/4));
         const Vec3 normal = -normalized(plane);
         if (dot(normal,normal) == 0) continue;
+        // Repeated textures can agree at both endpoints at the wrong
+        // depth. Check a sample across the region in both intermediate
+        // views before accepting individual pixels from it.
+        int supported = 0;
+        for (int i = 0; i < count; ++i) {
+            const int index = region[i*region.size()/count];
+            const Vec3 r = ray(index%w,index/w);
+            const double d = dot(plane,r);
+            if (d > 0 && beforeRef.sees(r,d,color) && afterRef.sees(r,d,color)) ++supported;
+        }
+        if (2*supported < count) continue;
         for (int index : region) {
             const int x = index%w, y = index/w;
             if (x%2 || y%2) continue;
