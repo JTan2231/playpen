@@ -42,7 +42,7 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
         survey.nextLeg(tick,position,next,*navigation,cameraPeriod);
     }
     // Ease map corrections into the reference over 250 ms. Stabilization
-    // stays in continuous IMU coordinates, with no visual velocity impulses.
+    // uses the local visual-inertial estimate at the current IMU tick.
     const double blend = 1-std::exp(-dt/0.25);
     const auto& map = scan.alignment();
     controlFrame.offset += blend*(map.offset-controlFrame.offset);

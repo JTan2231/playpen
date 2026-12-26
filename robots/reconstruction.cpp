@@ -1,5 +1,4 @@
 #include "reconstruction.hpp"
-#include "vehicles.hpp"
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -37,7 +36,7 @@ struct Depth {
 };
 
 // In another exposure the homogeneous projection of a reference ray
-// at inverse depth d is a + d*b. The translation comes from the IMU.
+// at inverse depth d is a + d*b. Use the relative visual-inertial pose.
 struct Support {
     const RgbFrame& image;
     Quat rotation;
@@ -184,33 +183,15 @@ Estimate MapFrame::apply(Estimate local) const {
 
 std::optional<RoomScan::Keyframe> RoomScan::read(const Sample<ImuReading>& motion,
                                                 const Sample<RgbFrame>* image) {
-    const auto up = local.orientation.rotate({0,0,1});
-    const auto v = local.velocity;
-    const double dt = double(motion.tick-local.tick)/tickRate;
-    local.update(motion);
-    // Thrust acts along body Z at the start of the IMU interval. The
-    // remaining specific force measures drag and constrains horizontal
-    // velocity even when the map has no nearby landmarks.
-    if (dt > 0 && local.position.z > 0.3) {
-        const auto residual = local.orientation.rotate(motion.value.specificForce)
-                            + (Quadcopter::drag/Quadcopter::mass)*length(v)*v;
-        auto lateral = residual-dot(residual,up)*up;
-        lateral.z = 0;
-        // Correct speed and learn the slowly varying acceleration error.
-        // Drag is unreliable near hover and during contact impulses.
-        if (length(v) > 0.3 && length(lateral) < 0.2) {
-            accelerationBias += 0.6*dt*lateral;
-            local.velocity -= 4*dt*lateral;
-        }
-        local.velocity -= dt*accelerationBias;
-    }
+    vio.predict(motion);
     if (!image || image->tick != motion.tick) return std::nullopt;
-    if (image->tick <= local.frameTick || image->tick != local.tick) return std::nullopt;
-    local.frameTick = image->tick;
+    if (!vio.observe(*image)) return std::nullopt;
     ++frameCount;
+    const auto& local = odometry();
     const Vec3 origin = local.position + local.orientation.rotate(lens.offset);
-    // Keep the whole parallax window in odometry. A visual correction
-    // must never appear to be a baseline between two exposures.
+    // Reuse the corrected poses for triangulation. A common position
+    // correction must never look like a baseline between two exposures.
+    for (auto& view : views) vio.refine(view.tick,view.origin,view.rotation);
     if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;
     views.push_back({origin,local.orientation*lens.rotation,image->tick,image->value});
     if (views.size() < 5) return std::nullopt;

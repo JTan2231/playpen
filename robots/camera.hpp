@@ -46,8 +46,8 @@ struct Camera : CameraAppearance {
     Camera(CameraMount mount = {}, CameraAppearance appearance = {})
         : CameraAppearance(std::move(appearance)), mount(mount) {}
 
-    // Ray through the pixel center in camera axes, 90 degree horizontal FOV.
-    static sim::Vec3 ray(int x, int y) {
+    // Ray in camera axes, 90 degree horizontal FOV. Integer coordinates are pixel centers.
+    static sim::Vec3 ray(double x, double y) {
         return {RgbFrame::width*0.5, (RgbFrame::width-1)*0.5-x, (RgbFrame::height-1)*0.5-y};
     }
     RgbFrame operator()(const SensorInput& input) const;
