@@ -42,11 +42,16 @@ inline void preview(Color* image, const robots::RgbFrame& view, int x, int y, in
     }
 }
 
-inline std::string noiseLevels(const robots::SensorNoise& noise) {
+inline std::string noiseLevels(const robots::SensorNoise& noise, unsigned actuator = 0) {
     std::string levels;
-    if (noise.imu) levels = "IMU " + std::to_string(noise.imu);
-    if (noise.imu && noise.camera) levels += "  ";
-    if (noise.camera) levels += "CAMERA " + std::to_string(noise.camera);
+    auto add = [&](const char* label, unsigned level) {
+        if (!level) return;
+        if (!levels.empty()) levels += "  ";
+        levels += label + std::to_string(level);
+    };
+    add("IMU ",noise.imu);
+    add("CAMERA ",noise.camera);
+    add("ACTUATOR ",actuator);
     return levels;
 }
 
@@ -115,9 +120,8 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
             std::snprintf(number,sizeof number,"SEED %u",scene.indoor.seed);
             text(image,room.guided ? 400 : 420,25,number,muted);
         }
-        const auto& noise = scene.quad.sensors.config().noise;
-        if (noise.enabled())
-            text(image,236,48,("NOISE  " + noiseLevels(noise)).c_str(),amber,1);
+        const auto noise = noiseLevels(scene.quad.sensors.config().noise,scene.quad.outputs.actuatorNoise());
+        if (!noise.empty()) text(image,236,48,("NOISE  " + noise).c_str(),amber,1);
         if (room.guided) {
             const auto phase = surveyPhase(scene);
             text(image,604,25,phase.label,muted);

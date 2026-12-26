@@ -49,11 +49,13 @@ using QuadRobot = Robot<FlightNodes, Quadcopter>;
 
 inline const SensorConfig roverSensors{roverLens, 1234};
 inline const SensorConfig quadSensors{quadLens, 5678};
+inline constexpr unsigned defaultActuatorNoise = 5;
 
 RoverRobot makeRover(DrivePlan plan, SensorConfig config = roverSensors,
                      CameraAppearance appearance = {});
 QuadRobot makeQuadcopter(FlightPlan plan, SensorConfig config = quadSensors,
                          CameraAppearance appearance = {});
-QuadRobot makeGuidedQuadcopter(SensorConfig config = quadSensors, CameraAppearance appearance = {});
+QuadRobot makeGuidedQuadcopter(SensorConfig config = quadSensors, CameraAppearance appearance = {},
+                               unsigned actuatorNoise = defaultActuatorNoise);
 
 } // namespace robots

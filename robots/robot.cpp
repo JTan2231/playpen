@@ -42,8 +42,9 @@ QuadRobot makeQuadcopter(FlightPlan plan, SensorConfig config, CameraAppearance 
     return {FlightNodes{Pilot{std::move(plan)}}, Sensors(config, std::move(appearance))};
 }
 
-QuadRobot makeGuidedQuadcopter(SensorConfig config, CameraAppearance appearance) {
-    return {FlightNodes{}, Sensors(config, std::move(appearance))};
+QuadRobot makeGuidedQuadcopter(SensorConfig config, CameraAppearance appearance, unsigned actuatorNoise) {
+    // The IMU and camera use seed and seed + 1. Keep motor jitter independent of both.
+    return {FlightNodes{}, Sensors(config, std::move(appearance)), Quadcopter{actuatorNoise, config.seed + 2}};
 }
 
 } // namespace robots

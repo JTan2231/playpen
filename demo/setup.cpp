@@ -13,8 +13,9 @@ Setup setupFor(const Scenario* scenario, bool cameraOnly) {
         sensors.noise = room.noise;
         MapSource map = room.map;
         if (room.apartment) map = [trash = room.trash] { return apartmentMap(trash); };
-        auto build = [sensors, guided = room.guided, tour = room.apartment](const CameraAppearance& appearance) {
-            if (guided) return makeGuidedQuadcopter(sensors, appearance);
+        auto build = [sensors, guided = room.guided, tour = room.apartment,
+                      actuatorNoise = room.actuatorNoise](const CameraAppearance& appearance) {
+            if (guided) return makeGuidedQuadcopter(sensors, appearance, actuatorNoise);
             auto plan = survey;
             if (tour) plan.trajectory = apartmentTour;
             return makeQuadcopter(plan, sensors, appearance);

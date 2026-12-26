@@ -169,6 +169,8 @@ int roomReport(const Scenario* preset, bool capture = false) {
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
     if (noise.enabled())
         std::printf("Sensor noise (1-100): %s\n",noiseLevels(noise).c_str());
+    if (room.guided)
+        std::printf("Actuator noise (0-100): %u\n",s.quad.outputs.actuatorNoise());
     if (room.guided && !stats.commands) {
         std::puts(!wifi.connected() ? "Motors stayed off because the host was offline."
                                     : "Motors stayed off because the host needs both camera and IMU data.");
@@ -315,10 +317,10 @@ void terminal(const Color* pixels, const Scene& scene) {
                       std::max(0.0,scene.drone().position.z-scene.drone().half.z));
     }
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
-    const auto& noise = scene.quad.sensors.config().noise;
-    if (noise.enabled()) {
+    const auto noise = noiseLevels(scene.quad.sensors.config().noise,scene.quad.outputs.actuatorNoise());
+    if (!noise.empty()) {
         out += "\r\n";
-        out.append("Noise " + noiseLevels(noise),0,cols);
+        out.append("Noise " + noise,0,cols);
     }
     std::fputs(out.c_str(),stdout);
     std::fflush(stdout);
@@ -390,7 +392,7 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         const std::string_view name = argv[1];
         const char* value = argc > 2 ? argv[2] : "";
         int consumed = 2;
-        const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise";
+        const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise" || name == "--actuator-noise";
         const bool layout = name == "--seed" || name == "--spaces";
         unsigned* trashLevel = nullptr;
         if (name == "--living-room-trash") trashLevel = &room.trash.livingRoom;
@@ -420,12 +422,14 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 }
                 *trashLevel = number;
             } else if (noiseLevel) {
-                if (number < 1 || number > 100) {
-                    std::fprintf(stderr,"Expected %s from 1 to 100.\n",argv[1]);
+                const unsigned minimum = name == "--actuator-noise" ? 0 : 1;
+                if (number < minimum || number > 100) {
+                    std::fprintf(stderr,"Expected %s from %u to 100.\n",argv[1],minimum);
                     return false;
                 }
                 if (name == "--imu-noise") noise.imu = number;
-                else noise.camera = number;
+                else if (name == "--camera-noise") noise.camera = number;
+                else room.actuatorNoise = number;
             } else if (name == "--seed") room.map.seed = number;
             else if (name == "--spaces") {
                 if (number < IndoorSource::minSpaces || number > IndoorSource::maxSpaces) {
@@ -435,12 +439,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 room.map.spaces = number;
             } else if (name == "--quad-network") wifi.quadNetwork = number;
             else wifi.hostNetwork = number;
-        } else if (name == "--tour" && room.apartment) {
+        } else if (name == "--guided" || name == "--noisy" || (name == "--tour" && room.apartment)) {
             consumed = 1;
-            room.guided = false;
-        } else if (name == "--guided" || name == "--noisy") {
-            consumed = 1;
-            if (name == "--guided") room.guided = true;
         } else if (name == "--publish") {
             const std::string_view streams = value;
             const bool both = streams == "camera,imu" || streams == "imu,camera";
@@ -458,7 +458,6 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
                 return false;
             }
             room.minGain = percent/100;
-            room.guided = true;
         } else if (name == "--camera-angle") {
             char* end;
             const double angle = std::strtod(value,&end);
@@ -475,18 +474,22 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         argv += consumed;
         argc -= consumed;
     }
+    if (seen.count("--guided") || seen.count("--min-gain") || seen.count("--actuator-noise")) {
+        if (seen.count("--tour")) {
+            std::fprintf(stderr,"Use --tour without --guided, --min-gain or --actuator-noise.\n");
+            return false;
+        }
+        room.guided = true;
+    } else if (seen.count("--tour")) room.guided = false;
     // Apply defaults last so explicit levels take precedence in either order.
     if (seen.count("--noisy")) {
         if (!seen.count("--imu-noise")) noise.imu = SensorNoise::standard;
         if (!seen.count("--camera-noise")) noise.camera = SensorNoise::standard;
+        if (room.guided && !seen.count("--actuator-noise")) room.actuatorNoise = SensorNoise::standard;
     }
     // Choose once per invocation. The same seed and space count reproduce
     // the layout regardless of any camera angle override.
     if (room.apartment) {
-        if (seen.count("--tour") && (seen.count("--guided") || seen.count("--min-gain"))) {
-            std::fprintf(stderr,"Use --tour without --guided or --min-gain.\n");
-            return false;
-        }
         if (!room.guided && !seen.count("--camera-angle")) room.cameraAngle = 40;
     } else {
         if (!seen.count("--seed")) room.map.seed = std::random_device{}();
@@ -568,9 +571,11 @@ int main(int argc, char** argv) try {
               "Options for --scenario room or --scenario apartment (quadcopter only)\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
               "                                       Apartment defaults to 52 degrees, or 40 with --tour.\n"
-              "  --noisy                              Set camera and IMU noise to level 50 unless overridden.\n"
+              "  --noisy                              Set camera, IMU and guided actuator noise to 50 unless overridden.\n"
               "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default 5).\n"
               "  --camera-noise N                     Black and white pixel noise, 1 to 100 (default clean).\n"
+              "  --actuator-noise N                   Enable guidance and vary each rotor's target speed independently.\n"
+              "                                       0 to 100 (default 5, 0 disables jitter). Up to +/-10%% at 100.\n"
               "  --quad-network N --host-network N    Matching Wi-Fi IDs connect over TCP loopback (default 1, 0 disconnects).\n"
               "  --publish camera,imu|camera|imu|none  Scanning and guided flight need both streams (default camera,imu).\n"
               "  --guided                             The host plans the flight. Enabled by default in the apartment.\n"

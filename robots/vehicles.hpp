@@ -2,6 +2,7 @@
 
 #include "../physics/body.hpp"
 #include <array>
+#include <random>
 #include <vector>
 
 namespace robots {
@@ -34,10 +35,16 @@ struct Quadcopter {
     static constexpr double thrustCoeff = 1.4e-5, reactionArm = 0.018;
     Motors speed{}, angle{};
 
+    explicit Quadcopter(unsigned actuatorNoise = 0, unsigned seed = 1);
+    unsigned actuatorNoise() const { return noise; }
     static Body chassis(Vec3 start);
     static Vec3 mount(int i);
     static int spin(int i) { return i == 0 || i == 3 ? 1 : -1; }
     void fly(Body& b, const Motors& targetSpeed, double dt);
+
+private:
+    unsigned noise;
+    std::minstd_rand rng;
 };
 
 } // namespace robots

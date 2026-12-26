@@ -19,6 +19,7 @@ struct Room {
     bool guided = false;
     double minGain = robots::defaultMinGain;
     robots::SensorNoise noise{};
+    unsigned actuatorNoise = robots::defaultActuatorNoise;
     ApartmentTrash trash{};
 };
 
