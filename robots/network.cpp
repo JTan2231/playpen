@@ -27,8 +27,12 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
         if (navigation) navigation->observe(keyframe->tick,keyframe->origin,keyframe->changes);
     }
     const auto state = scan.estimate();
-    if (image) currentScore = history.score(state.position + state.orientation.rotate(lens.offset),
-                                           state.orientation*lens.rotation);
+    if (image) {
+        const auto origin = state.position + state.orientation.rotate(lens.offset);
+        const auto rotation = state.orientation*lens.rotation;
+        if (navigation) navigation->view(origin,rotation,image->value);
+        currentScore = history.score(origin,rotation);
+    }
     // Wait for both streams before starting control. Between exposures
     // each fresh IMU reading still needs a new stabilizing command.
     if (!navigation || !scan.frames()) return std::nullopt;
@@ -36,6 +40,13 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     const auto position = navigation->track(state.position);
     // Plan from the latest observations when the drone reaches a waypoint.
     if (survey.legDue(tick)) {
+        // A tracking error larger than grid rounding invalidates the
+        // assumed starting point of the next leg, including on return.
+        if (survey.passes > 1 && position &&
+            length(*position-survey.to.position) >= 2*Navigation::resolution) {
+            navigation->missed(*position,survey.to.position);
+            survey.to.position = *position;
+        }
         std::optional<Viewpoint> next;
         if (position && survey.returnStart < 0)
             next = search.nextView({*position,survey.to.yaw},lens,*navigation,history);

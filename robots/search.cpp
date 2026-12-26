@@ -12,18 +12,25 @@ using namespace sim;
 static std::optional<Vec3> throughOpening(const Navigation& map, Vec3 start, Vec3 direction) {
     const Vec3 lateral{-direction.y,direction.x,0};
     constexpr double cell = Navigation::resolution;
-    // Try the farthest step first. Search outwards from the centerline
-    // by up to half a metre to allow for a slightly offset entrance.
     constexpr int sideCells = int(0.5/cell);
-    for (int i = int(maxStep/cell); i*cell >= minTravel; --i) {
+    std::optional<Vec3> best;
+    int score = 0;
+    // Trade a little forward progress for breathing room on both
+    // sides of a doorway. The clearance bonus is bounded.
+    const int maxBonus = map.mappedFloor() ? 2*Navigation::margin : 0;
+    for (int i = int(maxStep/cell); i*cell >= map.minimumTravel() && i+maxBonus > score; --i) {
         for (int j = 0; j <= std::min(i,2*sideCells); ++j) {
             const int offset = j%2 ? (j+1)/2 : -j/2;
             const Vec3 next = start + cell*(i*direction + offset*lateral);
-            if (length(next-start) <= maxStep && map.occupancy(next) == Navigation::Occupancy::clear &&
-                map.clear(start,next)) return next;
+            if (length(next-start) > maxStep || !map.advances(next,direction) || !map.clear(start,next)) continue;
+            const int value = i + (map.mappedFloor() ? 2*map.extraClearance(next) : 0);
+            if (value > score) {
+                score = value;
+                best = next;
+            }
         }
     }
-    return std::nullopt;
+    return best;
 }
 
 void SurveySearch::refresh(const std::vector<Navigation::Route>& routes) {
@@ -83,14 +90,19 @@ std::optional<Viewpoint> SurveySearch::nextView(Viewpoint start, const CameraMou
     if (stop != Stop::none) return std::nullopt;
     if (target >= 0) {
         auto& current = candidates[target];
-        if (length(current.route->goal-start.position) < minTravel) {
+        if (length(current.route->goal-start.position) < map.minimumTravel()) {
             const auto direction = current.route->direction;
+            const auto yaw = std::atan2(direction.y,direction.x);
+            // A long approach can end with the camera still facing
+            // sideways. Look into the opening before marking it visited.
+            if (map.mappedFloor() && std::abs(std::remainder(yaw-start.yaw,2*pi)) > pi/6)
+                return Viewpoint{start.position,yaw};
             if (const auto next = throughOpening(map,start.position,direction)) {
                 // Continue this investigation. Refresh the list and count
                 // discoveries once we reach the new edge.
                 added = 0;
                 current.route->step = current.route->goal = *next;
-                return Viewpoint{*next,std::atan2(direction.y,direction.x)};
+                return Viewpoint{*next,yaw};
             }
             current.inspected = current.route->opening();
         }
