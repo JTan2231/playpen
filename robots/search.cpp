@@ -12,33 +12,43 @@ using namespace sim;
 static std::optional<Vec3> throughOpening(const Navigation& map, Vec3 start, Vec3 direction) {
     const Vec3 lateral{-direction.y,direction.x,0};
     constexpr double cell = Navigation::resolution;
-    // Try the farthest step first. Search outwards from the centerline
-    // by up to half a metre to allow for a slightly offset entrance.
     constexpr int sideCells = int(0.5/cell);
-    for (int i = int(maxStep/cell); i*cell >= minTravel; --i) {
+    std::optional<Vec3> best;
+    int score = 0;
+    // Trade a little forward progress for breathing room on both
+    // sides of a doorway. The clearance bonus is bounded.
+    constexpr int maxBonus = 2*Navigation::margin;
+    for (int i = int(maxStep/cell); i*cell >= Navigation::minimumTravel && i+maxBonus > score; --i) {
         for (int j = 0; j <= std::min(i,2*sideCells); ++j) {
             const int offset = j%2 ? (j+1)/2 : -j/2;
             const Vec3 next = start + cell*(i*direction + offset*lateral);
-            if (length(next-start) <= maxStep && map.occupancy(next) == Navigation::Occupancy::clear &&
-                map.clear(start,next)) return next;
+            if (length(next-start) > maxStep || !map.advances(next,direction) || !map.clear(start,next)) continue;
+            const int value = i + 2*map.extraClearance(next);
+            if (value > score) {
+                score = value;
+                best = next;
+            }
         }
     }
-    return std::nullopt;
+    return best;
 }
 
-void SurveySearch::refresh(const std::vector<Navigation::Route>& routes) {
+void SurveySearch::refresh(const Navigation& map, Vec3 start) {
+    constexpr double groupRadius = 1.5;
+    constexpr double inspectedRadius = 0.5;
+    const auto routes = map.routes(start);
     pending = added = 0;
     for (auto& c : candidates) c.route.reset();
     for (const auto& route : routes) {
         // Match the unknown edge beyond the rotors. Fixed anchors keep a
         // moving viewpoint or a few cells of map jitter from creating work.
         const auto opening = route.opening();
-        double nearest = 1.5;
+        double nearest = groupRadius;
         Candidate* match = nullptr;
         for (auto& c : candidates) {
             // A corner can sit between two anchors. Don't let its inspected
             // edge reappear under the other one after an unproductive visit.
-            if (c.inspected && c.generated <= 1 && length(*c.inspected-opening) < minTravel) {
+            if (c.inspected && c.generated <= 1 && length(*c.inspected-opening) < inspectedRadius) {
                 match = &c;
                 break;
             }
@@ -62,6 +72,24 @@ void SurveySearch::refresh(const std::vector<Navigation::Route>& routes) {
         match->route = route;
         ++pending;
     }
+
+    // Following an opening can take us well beyond its original anchor.
+    // Before declaring the search exhausted, check for a clear, unflown
+    // approach outside the areas we actually inspected. Keep one new
+    // anchor at a time so the next observation can update the others.
+    if (pending) return;
+    for (const auto& route : routes) {
+        if (map.occupancy(route.goal) != Navigation::Occupancy::clear) continue;
+        const auto opening = route.opening();
+        if (std::any_of(candidates.begin(),candidates.end(),[&](const Candidate& c) {
+            return (c.inspected && length(*c.inspected-opening) < groupRadius) ||
+                   length(c.opening-opening) < inspectedRadius;
+        })) continue;
+        candidates.push_back({opening,route});
+        ++added;
+        ++pending;
+        break;
+    }
 }
 
 void SurveySearch::recordVisit() {
@@ -83,19 +111,24 @@ std::optional<Viewpoint> SurveySearch::nextView(Viewpoint start, const CameraMou
     if (stop != Stop::none) return std::nullopt;
     if (target >= 0) {
         auto& current = candidates[target];
-        if (length(current.route->goal-start.position) < minTravel) {
+        if (length(current.route->goal-start.position) < Navigation::minimumTravel) {
             const auto direction = current.route->direction;
+            const auto yaw = std::atan2(direction.y,direction.x);
+            // A long approach can end with the camera still facing
+            // sideways. Look into the opening before marking it visited.
+            if (std::abs(std::remainder(yaw-start.yaw,2*pi)) > pi/6)
+                return Viewpoint{start.position,yaw};
             if (const auto next = throughOpening(map,start.position,direction)) {
                 // Continue this investigation. Refresh the list and count
                 // discoveries once we reach the new edge.
                 added = 0;
                 current.route->step = current.route->goal = *next;
-                return Viewpoint{*next,std::atan2(direction.y,direction.x)};
+                return Viewpoint{*next,yaw};
             }
             current.inspected = current.route->opening();
         }
     }
-    refresh(map.routes(start.position));
+    refresh(map,start.position);
     // The initial survey seeds the list. Count subsequent additions once,
     // including those discovered on the way to a more distant opening.
     if (target >= 0) {

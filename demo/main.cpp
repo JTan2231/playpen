@@ -126,7 +126,7 @@ int roomReport(const Scenario* preset, bool capture = false) {
         run.advance(1);
         peak = std::max(peak,s.drone().position.z);
         travel += sim::length(s.drone().position - previous);
-        if (room.apartment && room.guided && std::abs(s.drone().position.z-surveyAltitude) <= 0.25) {
+        if (room.guided && std::abs(s.drone().position.z-surveyAltitude) <= 0.25) {
             const auto& space = s.indoor.spaces[s.currentSpace];
             const auto d = s.drone().position-space.center;
             if (std::abs(d.x) < space.half.x-inset && std::abs(d.y) < space.half.y-inset)
@@ -178,19 +178,23 @@ int roomReport(const Scenario* preset, bool capture = false) {
     }
     if (room.guided || room.apartment)
         std::printf("Flight visited %zu of %zu spaces\n",s.spacesVisited(),s.indoor.spaces.size());
-    if (room.apartment && room.guided) {
+    if (room.guided) {
+        std::size_t roomsInside = 0, hallsInside = 0;
         std::printf("Time at survey height (at least %.2f m inside) and map points by space\n",inset);
         for (std::size_t i = 0; i < interiorTicks.size(); ++i) {
             const auto& space = s.indoor.spaces[i];
+            if (interiorTicks[i]) ++(space.hall ? hallsInside : roomsInside);
             const auto count = std::count_if(model.begin(),model.end(),[&](const Gaussian& g) {
                 const auto d = g.center + roomPad - space.center;
                 return std::abs(d.x) < space.half.x && std::abs(d.y) < space.half.y &&
                        std::abs(d.z) < space.half.z + 0.1; // Allow for floor depth uncertainty.
             });
-            std::printf("  %-12s %5.1f s, %td Gaussians\n",space.name,interiorTicks[i]*Scene::dt,count);
+            const std::string name = *space.name ? space.name :
+                (space.hall ? "Hall " : "Room ") + std::to_string(i+1);
+            std::printf("  %-12s %5.1f s, %td Gaussians\n",name.c_str(),interiorTicks[i]*Scene::dt,count);
         }
-    }
-    if (room.guided) {
+        std::printf("Surveyed interiors of %zu of %zu rooms and %zu of %zu hallways\n",
+                    roomsInside,s.indoor.spaces.size()-halls,hallsInside,halls);
         const auto& search = host.progress();
         const auto& groups = search.history();
         if (room.apartment) std::puts("Completed a 360 degree survey over the launch pad.");
@@ -586,8 +590,7 @@ int main(int argc, char** argv) try {
               "                                       Compare groups of %d completed visits against the first group.\n"
               "                                       Exclude candidates found during the opening survey.\n"
               "                                       Accepts 0 to 100%% and enables guidance.\n"
-              "                                       Use 0 to visit all reachable candidates.\n"
-              "                                       Defaults to %g%% in room and %g%% in apartment.\n"
+              "                                       Default %g%% visits all reachable candidates.\n"
               "For both indoor scenarios, --headless reports motor commands, new samples and the host's current view score.\n"
               "Guided flights also report new candidates per visit and the reason the search ended.\n"
               "Both indoor flights show a live Gaussian preview. Press G in the window to swap it with the floor plan.\n"
@@ -596,7 +599,7 @@ int main(int argc, char** argv) try {
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               IndoorSource::minSpaces,IndoorSource::maxSpaces,SurveySearch::groupSize,
-              100*defaultMinGain,100*apartmentPreset.minGain);
+              100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {
