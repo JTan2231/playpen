@@ -13,6 +13,7 @@ namespace robots {
 class Navigation {
 public:
     static constexpr double resolution = 0.125;
+    static constexpr double minimumTravel = 2*resolution;
     static constexpr int margin = 5; // 0.625 m for rotor reach and tracking error.
     enum class Occupancy { unknown, blocked, margin, clear, flown };
     Occupancy occupancy(sim::Vec3 point) const;
@@ -21,8 +22,6 @@ public:
     void missed(sim::Vec3 position, sim::Vec3 target);
     void observe(int tick, sim::Vec3 origin, const std::vector<GaussianUpdate>& changes);
     void view(sim::Vec3 origin, sim::Quat rotation, const RgbFrame& image);
-    double minimumTravel() const { return calibrated ? 2*resolution : minTravel; }
-    bool mappedFloor() const { return calibrated; }
     bool advances(sim::Vec3 point, sim::Vec3 direction) const;
     int extraClearance(sim::Vec3 point) const; // In cells, capped at margin.
     bool clear(sim::Vec3 a, sim::Vec3 b) const;
@@ -40,14 +39,13 @@ private:
         unsigned char views = 0, rays = 0, ground = 0;
         bool flown = false, endpoint = false;
         bool rejected = false, floor = false;
-        bool verifiedPath = false; // Swept after floor calibration.
 
         // Four dense observations can resolve ambiguous splat margins.
         // Direct hits in the flight band and missed legs are stronger
-        // evidence. Keep the measured path through the calibrated map.
-        bool barrier() const { return rejected || (!verifiedPath && hits >= 12); }
+        // evidence. Preserve the footprint of the measured path.
+        bool barrier() const { return rejected || (!flown && hits >= 12); }
         bool blocked() const {
-            return barrier() || (!verifiedPath && ground < 4 && (obstacles >= 2 || (walls >= 3 && !flown)));
+            return barrier() || (!flown && ground < 4 && (obstacles >= 2 || walls >= 3));
         }
         bool open() const { return !blocked() && (flown || views >= 2 || ground >= 2); }
     };
@@ -57,7 +55,6 @@ private:
         double highest = 0;
     };
     std::unordered_map<Color,Material> materials;
-    bool calibrated = false;
     int lastTick = -1;
     void project(const Gaussian& g, int views, int change);
     void trace(sim::Vec3 origin, sim::Vec3 hit, std::vector<int>& touched, bool ground = false);

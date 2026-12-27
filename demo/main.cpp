@@ -590,8 +590,7 @@ int main(int argc, char** argv) try {
               "                                       Compare groups of %d completed visits against the first group.\n"
               "                                       Exclude candidates found during the opening survey.\n"
               "                                       Accepts 0 to 100%% and enables guidance.\n"
-              "                                       Use 0 to visit all reachable candidates.\n"
-              "                                       Defaults to %g%% in room and %g%% in apartment.\n"
+              "                                       Default %g%% visits all reachable candidates.\n"
               "For both indoor scenarios, --headless reports motor commands, new samples and the host's current view score.\n"
               "Guided flights also report new candidates per visit and the reason the search ended.\n"
               "Both indoor flights show a live Gaussian preview. Press G in the window to swap it with the floor plan.\n"
@@ -600,7 +599,7 @@ int main(int argc, char** argv) try {
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               IndoorSource::minSpaces,IndoorSource::maxSpaces,SurveySearch::groupSize,
-              100*Room{}.minGain,100*apartmentPreset.minGain);
+              100*defaultMinGain);
     for (const auto& entry : scenarios) std::printf("  %-10s %s\n",entry.id,entry.title);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {

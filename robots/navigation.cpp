@@ -53,15 +53,13 @@ Navigation::Occupancy Navigation::occupancy(Vec3 p) const {
 std::optional<Vec3> Navigation::track(Vec3 p) {
     if (!inside(p) || std::abs(p.z-surveyAltitude) > 0.15) return std::nullopt;
     if (cells.empty()) cells.resize(width*width);
-    // Remember the footprint actually swept. In a map with floor
-    // support, preserve this corridor against later depth outliers.
+    // Preserve the swept footprint against later depth outliers.
     const int root = index(p);
     for (int dy = -margin; dy <= margin; ++dy) {
         for (int dx = -margin; dx <= margin; ++dx) {
             auto& c = cells[root+dy*width+dx];
             c.flown = true;
             c.rejected = false;
-            if (calibrated) c.verifiedPath = true;
         }
     }
     return position(root);
@@ -121,18 +119,12 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
         if (update.previous) project(*update.previous,update.views-1,-1);
         project(update.current,update.views,1);
 
-        // Learn the appearance of horizontal surfaces from triangulated
-        // samples. Only use a floor model established during the opening
-        // scan, with horizontal parallax away from the launch column.
-        if (!calibrated && tick > orbitEnd) continue;
+        // Learn each finish from triangulated samples throughout the flight.
+        // Later views can reveal different floors beyond the launch area.
         const auto& g = update.current;
         auto& mat = materials[g.color];
         ++mat.samples;
-        if (g.normal.z > 0.95 && std::abs(g.center.z) < 0.15) {
-            ++mat.floor;
-            if (tick <= orbitEnd && mat.floor >= 30 && mat.floor > 0.8*mat.samples &&
-                std::hypot(origin.x,origin.y) > minTravel) calibrated = true;
-        }
+        if (g.normal.z > 0.95 && std::abs(g.center.z) < 0.15) ++mat.floor;
         if (g.center.z > surveyAltitude-clearance || g.normal.z < 0.7) ++mat.highOrVertical;
         else mat.highest = std::max(mat.highest,g.center.z);
     }
@@ -151,18 +143,17 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
         const bool below = hit.z < origin.z &&
                            g.center.z+extent(g,2) < surveyAltitude-clearance;
         if (!level && !below) continue;
-        // When the floor is calibrated, rely on the dense rays for
-        // range. Retain short, well-supported segments from other
-        // surfaces and the endpoints on nearby horizontal tops.
-        const bool top = calibrated && below && g.normal.z > 0.95 && length(hit-origin) <= maxStep;
-        if (calibrated && !top && (update.views < 3 || length(hit-origin) > 5)) continue;
+        // Retain nearby horizontal tops and short, well-supported
+        // segments from other surfaces alongside the dense floor rays.
+        const bool top = below && g.normal.z > 0.95 && length(hit-origin) <= maxStep;
+        if (!top && (update.views < 3 || length(hit-origin) > 5)) continue;
         const int i = index(hit);
         auto& end = cells[i];
         if (end.endpoint) continue;
         if (!end.rays) touched.push_back(i);
         end.endpoint = true;
         if (top) end.rays = 3;
-        trace(origin,calibrated && !top ? origin+0.7*(hit-origin) : hit,touched);
+        trace(origin,top ? hit : origin+0.7*(hit-origin),touched);
     }
     for (int i : touched) {
         auto& c = cells[i];
@@ -177,7 +168,7 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
 // wall edge is unreliable. Require lateral support in the same exposure
 // before combining observations from different sides of an opening.
 void Navigation::view(Vec3 origin, sim::Quat rotation, const RgbFrame& image) {
-    if (!calibrated || !inside(origin) || std::abs(origin.z-surveyAltitude) > clearance) return;
+    if (materials.empty() || !inside(origin) || std::abs(origin.z-surveyAltitude) > clearance) return;
     // At the limits of the field of view, either the near or the far
     // floor is missing. Permit one missing neighbor in the ray mask.
     const double forwardZ = rotation.rotate({1,0,0}).z;
@@ -267,7 +258,7 @@ bool Navigation::fits(int i) const {
             if (cells[j].open()) continue;
             // Bridge isolated sampling holes surrounded by free cells.
             // Never interpolate through a mapped obstacle.
-            if (!calibrated || cells[j].blocked() || !cells[j+1].open() || !cells[j-1].open() ||
+            if (cells[j].blocked() || !cells[j+1].open() || !cells[j-1].open() ||
                 !cells[j+width].open() || !cells[j-width].open()) return false;
         }
     }
@@ -333,19 +324,18 @@ std::vector<Vec3> Navigation::pathHome(Vec3 start) const {
 // otherwise well-observed surfaces.
 int Navigation::frontier(int i, int step) const {
     const int across = std::abs(step) == 1 ? width : 1;
-    if (calibrated && fits(i+step)) return 0;
+    if (fits(i+step)) return 0;
     int unknown = 0, visible = 0;
-    const int depth = calibrated ? lookahead+margin : lookahead;
+    constexpr int depth = lookahead+margin;
     for (int j = -margin; j <= margin; ++j) {
         for (int k = margin+1; k <= margin+depth; ++k) {
             const auto& c = cells[i+k*step+j*across];
-            if (c.rejected || (calibrated && c.flown)) break;
-            if (c.blocked() && (!calibrated || c.obstacles >= 2)) break;
+            if (c.rejected || c.flown) break;
+            if (c.blocked() && c.obstacles >= 2) break;
             if (!c.open()) ++unknown;
             else ++visible;
         }
     }
-    if (!calibrated) return 2*unknown >= (2*margin+1)*lookahead ? unknown : 0;
     // An open stretch of floor beyond the edge is a stronger reason to
     // investigate than an equally large patch of unobserved space.
     int span = 0;
@@ -377,7 +367,6 @@ int Navigation::extraClearance(Vec3 p) const {
 
 bool Navigation::advances(Vec3 p, Vec3 direction) const {
     if (cells.empty()) return false;
-    if (!calibrated) return occupancy(p) == Occupancy::clear;
     return inside(p) && !cells[index(p+margin*cell*direction)].flown;
 }
 
@@ -408,7 +397,7 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
                 shortcut[j] = shortcut[i];
                 if (fits(j)) queue.push_back(j);
             }
-            if (length(goal-start) < minimumTravel() || shortcut[i] == root) continue;
+            if (length(goal-start) < minimumTravel || shortcut[i] == root) continue;
 
             // Different openings can share an approach. Keep all directions
             // until the search has matched them to previous observations.
@@ -416,12 +405,10 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
                 const int opening = frontier(i,step);
                 if (!opening) continue;
                 const auto direction = normalized(position(i+step)-goal);
-                // With dense floor support, a short advance to the edge
-                // can reveal a passage. Sparse depth needs more parallax.
-                double weight = calibrated ? opening*maxStep/(8+distance)
-                                           : opening*std::min(distance,maxStep)/(2+distance);
+                // A short advance to the edge can reveal a passage.
+                double weight = opening*maxStep/(8+distance);
                 weight *= 1 + 0.5*dot(normalized(goal-start),direction);
-                if (cells[i].flown) weight *= calibrated ? 0.5 : 0.25;
+                if (cells[i].flown) weight *= 0.5;
                 result.push_back({position(shortcut[i]),goal,direction,weight});
             }
         }

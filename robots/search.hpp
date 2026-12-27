@@ -46,7 +46,7 @@ private:
     Stop stop = Stop::none;
     std::vector<Gain> groups;
     void recordVisit();
-    void refresh(const std::vector<Navigation::Route>& routes);
+    void refresh(const Navigation& map, sim::Vec3 start);
 };
 
 } // namespace robots

@@ -40,11 +40,11 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     const auto position = navigation->track(state.position);
     // Plan from the latest observations when the drone reaches a waypoint.
     if (survey.legDue(tick)) {
-        // A tracking error larger than grid rounding invalidates the
-        // assumed starting point of the next leg, including on return.
-        if (survey.passes > 1 && position &&
-            length(*position-survey.to.position) >= 2*Navigation::resolution) {
-            navigation->missed(*position,survey.to.position);
+        // Start each new leg where the planner located the quad, including
+        // after a turn. Only a larger miss is evidence of an obstruction.
+        if (survey.passes > 1 && position) {
+            if (length(*position-survey.to.position) >= 2*Navigation::resolution)
+                navigation->missed(*position,survey.to.position);
             survey.to.position = *position;
         }
         std::optional<Viewpoint> next;
