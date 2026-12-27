@@ -379,6 +379,9 @@ int play(bool useTerminal, bool once, const Cases& cases) {
             index = (index + 1) % cases.size();
             if (once && index == 0) break;
             run = nextRun();
+            // A new apartment can have different litter beneath the flight.
+            const auto* preset = cases[index];
+            if (preset && preset->room && preset->room->apartment) renderer = Renderer(run.scene);
         }
         deadline += std::chrono::nanoseconds(1000000000/fps);
         std::this_thread::sleep_until(deadline);
@@ -391,6 +394,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
 bool roomOptions(Room& room, int& argc, char**& argv) {
     auto& wifi = room.wifi;
     auto& noise = room.noise;
+    unsigned trash = 0;
     std::set<std::string_view> seen;
     while (argc > 1) {
         const std::string_view name = argv[1];
@@ -399,7 +403,8 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise" || name == "--actuator-noise";
         const bool layout = name == "--seed" || name == "--spaces";
         unsigned* trashLevel = nullptr;
-        if (name == "--living-room-trash") trashLevel = &room.trash.livingRoom;
+        if (name == "--trash") trashLevel = &trash;
+        else if (name == "--living-room-trash") trashLevel = &room.trash.livingRoom;
         else if (name == "--kitchen-trash") trashLevel = &room.trash.kitchen;
         else if (name == "--bedroom-trash") trashLevel = &room.trash.bedroom;
         else if (name == "--bathroom-trash") trashLevel = &room.trash.bathroom;
@@ -486,6 +491,12 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         room.guided = true;
     } else if (seen.count("--tour")) room.guided = false;
     // Apply defaults last so explicit levels take precedence in either order.
+    if (seen.count("--trash")) {
+        if (!seen.count("--living-room-trash")) room.trash.livingRoom = trash;
+        if (!seen.count("--kitchen-trash")) room.trash.kitchen = trash;
+        if (!seen.count("--bedroom-trash")) room.trash.bedroom = trash;
+        if (!seen.count("--bathroom-trash")) room.trash.bathroom = trash;
+    }
     if (seen.count("--noisy")) {
         if (!seen.count("--imu-noise")) noise.imu = SensorNoise::standard;
         if (!seen.count("--camera-noise")) noise.camera = SensorNoise::standard;
@@ -568,10 +579,12 @@ int main(int argc, char** argv) try {
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
               "Options for --scenario apartment only (trash levels from 0 to 100, default 0)\n"
               "  --tour                               Fly the original scripted tour instead of exploring.\n"
-              "  --living-room-trash N                Around the desk and coffee table and on the couch.\n"
-              "  --kitchen-trash N                    On the kitchen counters.\n"
-              "  --bedroom-trash N                    On the bedroom floor.\n"
-              "  --bathroom-trash N                   On the bathroom counter.\n"
+              "  --trash N                            Set all rooms. Above 50, scatter random debris across the floor.\n"
+              "                                       The hallway uses the average of the four room levels.\n"
+              "  --living-room-trash N                Override the living room floor, tables and couch.\n"
+              "  --kitchen-trash N                    Override the kitchen floor and counters.\n"
+              "  --bedroom-trash N                    Override the bedroom floor.\n"
+              "  --bathroom-trash N                   Override the bathroom floor and vanity.\n"
               "Options for --scenario room or --scenario apartment (quadcopter only)\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
               "                                       Apartment defaults to 52 degrees, or 40 with --tour.\n"

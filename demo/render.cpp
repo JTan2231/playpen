@@ -60,7 +60,7 @@ void drawRoom(Raster& r, const Scene& scene) {
         const Box& b = map[i];
         r.box(b.center,b.half,[&](int axis, Vec3 p) {
             return texture ? texture(i,axis,p,b.half,base) : base;
-        });
+        },b.orientation);
     };
     // Cut away ceilings and lintels. Keep the silhouette of each divider
     // and leave the floor visible through the openings between spaces.
@@ -89,6 +89,11 @@ void ground(Raster& r, const Scene& scene) {
     const bool room = !scene.indoor.spaces.empty();
     const auto& indoor = scene.indoor;
     const std::size_t floors = room ? indoor.spaces.size() : !map.empty();
+    // Compute the shadow footprints once, including tilted pieces of litter.
+    struct Shadow { Vec3 center, half; };
+    std::vector<Shadow> shadows;
+    for (std::size_t i = room ? indoor.firstBox : 1; i < map.size(); ++i)
+        shadows.push_back({map[i].center,map[i].bounds()});
     for (int y = 0; y < height*2; ++y) {
         const double v = (y-r.originY)/(2*r.scale*se);
         for (int x = 0; x < pitch; ++x) {
@@ -118,8 +123,7 @@ void ground(Raster& r, const Scene& scene) {
                 c = scene.appearance.obstacleTexture(floor,2,p-slab.center,slab.half,roomFloor);
             } else if (scene.appearance.floorPaint) c = scene.appearance.floorPaint(p.x,p.y);
             else c = 0xc1cfdc;
-            for (std::size_t i = room ? indoor.firstBox : 1; i < map.size(); ++i) {
-                const Box& box = map[i];
+            for (const auto& box : shadows) {
                 const Vec3 q = p - box.center;
                 const double d = std::max(std::abs(q.x) - box.half.x, std::abs(q.y) - box.half.y);
                 if (d > 0.65) continue;

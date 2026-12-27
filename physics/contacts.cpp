@@ -9,10 +9,10 @@ struct ContactSolver::Shape {
     Box box;
     Vec3 axis[3] = {{1,0,0}, {0,1,0}, {0,0,1}};
 
-    Shape(const Box& b) : body(nullptr), box(b) {}
-    Shape(Body& b) : body(&b), box{b.position, b.half, b.friction, b.restitution} {
+    Shape(const Box& b, Body* owner = nullptr) : body(owner), box(b) {
         for (Vec3& v : axis) v = b.orientation.rotate(v);
     }
+    Shape(Body& b) : Shape({b.position, b.half, b.friction, b.restitution, b.orientation}, &b) {}
 
     double radius(Vec3 n) const {
         return box.half.x * std::abs(dot(axis[0], n))
@@ -163,11 +163,11 @@ void ContactSolver::solve(Body* bodies, int count, const Box* obstacles, int obs
     contacts.clear();
     for (int i = 0; i < count; ++i) {
         Shape a(bodies[i]);
-        // Reject distant obstacles using the body's world-aligned bounds.
+        // Reject distant obstacles using both shapes' world-aligned bounds.
         Vec3 extent{a.radius({1,0,0}), a.radius({0,1,0}), a.radius({0,0,1})};
         for (int j = 0; j < obstacleCount; ++j) {
             const Box& b = obstacles[j];
-            Vec3 d = a.box.center - b.center, reach = extent + b.half;
+            Vec3 d = a.box.center - b.center, reach = extent + b.bounds();
             if (std::abs(d.x) <= reach.x && std::abs(d.y) <= reach.y && std::abs(d.z) <= reach.z)
                 collide(a, b, dt);
         }

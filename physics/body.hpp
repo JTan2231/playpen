@@ -8,6 +8,17 @@ struct Box {
     Vec3 center, half;
     double friction = 0.75;
     double restitution = 0;
+    Quat orientation{};
+
+    // World-aligned half-extents from the three rotated half-edges.
+    Vec3 bounds() const {
+        if (dot(orientation.v, orientation.v) == 0) return half;
+        auto extent = [&](Vec3 edge) {
+            const Vec3 v = orientation.rotate(edge);
+            return Vec3{std::abs(v.x), std::abs(v.y), std::abs(v.z)};
+        };
+        return extent({half.x,0,0}) + extent({0,half.y,0}) + extent({0,0,half.z});
+    }
 };
 
 struct Body {

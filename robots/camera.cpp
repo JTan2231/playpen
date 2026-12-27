@@ -16,16 +16,14 @@ void put(RgbFrame& image, int i, Color rgb) {
     dst[2] = rgb;
 }
 
-// Intersect a row with the four projected edges of a face. Each edge
-// keeps the half-plane e.x + x*e.y + y*e.z >= 0.
+// Intersect a span with the half-line offset + position*slope >= 0.
 struct Span {
-    double left = 0, right = width-1;
+    double first, last;
 
-    void clip(Vec3 e, int y) {
-        const double d = e.x + y*e.z;
-        if (e.y > 0) left = std::max(left, -d/e.y);
-        else if (e.y < 0) right = std::min(right, -d/e.y);
-        else if (d < 0) right = -1;
+    void clip(double offset, double slope) {
+        if (slope > 0) first = std::max(first, -offset/slope);
+        else if (slope < 0) last = std::min(last, -offset/slope);
+        else if (offset < 0) last = -1;
     }
 };
 
@@ -55,11 +53,16 @@ struct View {
             const int j = (i+1)%3, k = (i+2)%3;
             const Vec3 u = ray[j] + p[j]*inv, v = ray[k] + p[k]*inv;
             const Vec3 edges[] = {half[j]*inv+u, half[j]*inv-u, half[k]*inv+v, half[k]*inv-v};
-            for (int y = 0; y < height; ++y) {
-                Span span;
-                for (Vec3 e : edges) span.clip(e,y);
-                if (span.left > span.right) continue;
-                for (int x = int(std::ceil(span.left)); x <= span.right; ++x) {
+            // Each edge keeps e.x + x*e.y + y*e.z >= 0. Maximize over x
+            // to skip rows where even the best endpoint lies outside.
+            Span rows{0,height-1};
+            for (Vec3 e : edges) rows.clip(e.x + std::max(0.0,(width-1)*e.y),e.z);
+            if (rows.first > rows.last) continue;
+            for (int y = int(std::floor(rows.first)); y <= std::ceil(rows.last); ++y) {
+                Span span{0,width-1};
+                for (Vec3 e : edges) span.clip(e.x + y*e.z,e.y);
+                if (span.first > span.last) continue;
+                for (int x = int(std::ceil(span.first)); x <= span.last; ++x) {
                     const int index = y*width + x;
                     const double z = inv.x + x*inv.y + y*inv.z;
                     if (z <= inverseDepth[index]) continue;
@@ -96,8 +99,8 @@ RgbFrame Camera::operator()(const SensorInput& input) const {
     for (std::size_t i = 0; i < world.obstacles.size(); ++i) {
         const Box& obstacle = world.obstacles[i];
         constexpr std::array<Color,3> gray{0x8b9cae,0x738698,0xc1cfdc};
-        view.box(obstacle.center, obstacle.half, {}, obstacleColors ? obstacleColors(i) : gray,
-                 this, i);
+        view.box(obstacle.center, obstacle.half, obstacle.orientation,
+                 obstacleColors ? obstacleColors(i) : gray, this, i);
     }
     for (std::size_t i = 0; i < world.bodies.size(); ++i) {
         if (i == input.body) continue;
