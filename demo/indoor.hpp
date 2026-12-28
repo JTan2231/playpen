@@ -62,6 +62,7 @@ struct IndoorLayout {
     // Obstacles are one floor per space, then ceilings, walls and contents.
     std::size_t firstBox = 0;
     std::uint32_t seed = 1; // Surface patterns for this layout.
+    double flatArea = 0, trashArea = 0; // Usable and covered apartment surfaces, in m².
 
     void enclose(std::vector<sim::Box>& obstacles);
 

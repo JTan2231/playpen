@@ -63,6 +63,9 @@ int main(int argc, char** argv) {
     apartment.room->cameraAngle = 40;
     apartment.room->trash = {trash,trash,trash,trash};
     demo::Scene scene(demo::setupFor(&apartment, true));
+    const auto& layout = scene.indoor;
+    std::printf("Trash %u covers %.4f of %.4f m² of usable flat surfaces (%.2f%%)\n",
+                trash,layout.trashArea,layout.flatArea,100*layout.trashArea/layout.flatArea);
     constexpr int first = 2*robots::tickRate, stride = 3*robots::framePeriod;
     // The short benchmark stops at the bedroom. For mapping, keep recording
     // through the bathroom and the return to the living room before landing.

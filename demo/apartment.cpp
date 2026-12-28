@@ -1,7 +1,7 @@
 #include "maps.hpp"
 #include "font.hpp"
 #include "paint.hpp"
-#include <initializer_list>
+#include <algorithm>
 #include <random>
 #include <string_view>
 #include <utility>
@@ -192,7 +192,8 @@ Color wallColor(const Wall& wall, const Space& room, int axis, Vec3 p, Vec3 h) {
 }
 
 // Small surface details stay on a single collision shape, even for the keys.
-enum class Detail { plain, monitor, keyboard, piano, burners, basin, bowl, carton, bag };
+enum class Detail { plain, support, monitor, keyboard, piano, burners, basin, bowl, carton, bag };
+constexpr double basinWidth = 0.81, basinDepth = 0.7;
 struct Finish {
     Color color;
     Detail detail;
@@ -242,7 +243,7 @@ Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
         case Detail::burners:
             return std::hypot(std::abs(u)-0.48,std::abs(v)-0.47) < 0.34 ? ink : 0x536271;
         case Detail::basin:
-            if (std::abs(u) < 0.81 && std::abs(v) < 0.7) return 0x89baca;
+            if (std::abs(u) < basinWidth && std::abs(v) < basinDepth) return 0x89baca;
             break;
         case Detail::bowl:
             if (u*u+v*v < 0.52) return 0x89baca;
@@ -252,26 +253,45 @@ Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
     return finish.color;
 }
 
-// Two horizontal half-edges describe the space occupied by a pile, including
-// its flaps and folds. Check both rectangles' axes to pack them at any angle.
-struct Footprint {
-    Vec3 center, x, y;
+// Exposed horizontal rectangles, in metres. The fixed furniture is axis aligned.
+struct Surface {
+    Vec3 lo, hi;
 
-    bool separated(const Footprint& other) const {
-        auto gap = [&](Vec3 axis) {
-            return std::abs(dot(center-other.center,axis)) >= dot(axis,axis)
-                 + std::abs(dot(other.x,axis)) + std::abs(dot(other.y,axis));
-        };
-        return gap(x) || gap(y);
-    }
+    double area() const { return (hi.x-lo.x)*(hi.y-lo.y); }
 };
+
+void subtractFootprint(std::vector<Surface>& surfaces, Vec3 center, Vec3 half) {
+    const Vec3 lo = center-half, hi = center+half;
+    if (lo.z >= maxCartonHeight) return; // Ceilings and lintels.
+    std::vector<Surface> exposed;
+    for (auto s : surfaces) {
+        if (hi.z <= s.hi.z+1e-9 || lo.x >= s.hi.x || hi.x <= s.lo.x ||
+            lo.y >= s.hi.y || hi.y <= s.lo.y) {
+            exposed.push_back(s);
+            continue;
+        }
+        // Peel off the strips outside the footprint, leaving the covered center.
+        for (int axis : {0,1}) {
+            if (lo[axis] > s.lo[axis]) {
+                auto strip = s;
+                strip.hi[axis] = s.lo[axis] = lo[axis];
+                exposed.push_back(strip);
+            }
+            if (hi[axis] < s.hi[axis]) {
+                auto strip = s;
+                strip.lo[axis] = s.hi[axis] = hi[axis];
+                exposed.push_back(strip);
+            }
+        }
+    }
+    surfaces.swap(exposed);
+}
 
 struct Furniture {
     std::vector<sim::Box>& boxes;
     std::vector<Finish> finishes;
     std::mt19937 rng{};
 
-    static constexpr unsigned lightLimit = 50;
     double random(double lo, double hi) { return lo+(hi-lo)*rng()/(rng.max()+1.0); }
 
     // Position is the base center. Dimensions are full widths in metres.
@@ -286,14 +306,14 @@ struct Furniture {
     void woodBase(double x, double y, double w, double d, double h) {
         for (int a : {-1,1}) for (int b : {-1,1})
             add({x+a*(w/2-0.09),y+b*(d/2-0.09),0},{0.08,0.08,h-0.08},walnut);
-        add({x,y,h-0.08},{w,d,0.08},wood);
+        add({x,y,h-0.08},{w,d,0.08},wood,Detail::support);
     }
 
     void livingRoom() {
         // Three separate seats, back cushions, arms and throw pillows.
         add({-5.2,2.35,0},{2.76,0.98,0.29},sea);
         for (int i : {-1,0,1}) {
-            add({-5.2+0.78*i,2.2,0.29},{0.76,0.68,0.18},mint);
+            add({-5.2+0.78*i,2.2,0.29},{0.76,0.68,0.18},mint,Detail::support);
             add({-5.2+0.78*i,2.69,0.29},{0.76,0.30,0.68},sea);
         }
         for (int sign : {-1,1}) {
@@ -312,7 +332,7 @@ struct Furniture {
         add({-2.09,2.24,0.76},{0.09,0.14,0.04},cream);
         add({-2.55,1.58,0},{0.54,0.46,0.06},ink);
         add({-2.55,1.58,0.06},{0.1,0.1,0.36},ink);
-        add({-2.55,1.58,0.42},{0.62,0.56,0.12},blue);
+        add({-2.55,1.58,0.42},{0.62,0.56,0.12},blue,Detail::support);
         add({-2.55,1.36,0.54},{0.62,0.12,0.54},ink);
 
         // Electronic keyboard and bench along the front wall.
@@ -320,7 +340,7 @@ struct Furniture {
             add({-2.9+sign*0.66,-1.44,0},{0.09,0.44,0.76},ink);
         add({-2.9,-1.44,0.76},{1.6,0.5,0.12},ink,Detail::piano);
         add({-2.9,-2.1,0},{0.48,0.29,0.38},walnut);
-        add({-2.9,-2.1,0.38},{0.74,0.36,0.09},ink);
+        add({-2.9,-2.1,0.38},{0.74,0.36,0.09},ink,Detail::support);
     }
 
     void kitchenette() {
@@ -330,7 +350,7 @@ struct Furniture {
             add({x,2.49,0},{0.79,0.68,0.85},sea);
             add({x,2.125,0.71},{0.28,0.05,0.035},gold);
         }
-        add({3.85,2.46,0.85},{4.12,0.78,0.08},cream);
+        add({3.85,2.46,0.85},{4.12,0.78,0.08},cream,Detail::support);
         add({2.63,2.45,0.93},{0.78,0.65,0.035},ink,Detail::burners);
         add({4.83,2.45,0.93},{0.87,0.61,0.035},white,Detail::basin);
         add({4.83,2.79,0.93},{0.07,0.07,0.28},ink);
@@ -341,11 +361,11 @@ struct Furniture {
 
         // Butcher block island with two stools.
         add({4.34,-0.57,0},{2.06,0.82,0.9},sea);
-        add({4.34,-0.66,0.9},{2.32,1.14,0.1},wood);
+        add({4.34,-0.66,0.9},{2.32,1.14,0.1},wood,Detail::support);
         for (double x : {3.8,4.88}) {
             add({x,-1.59,0},{0.37,0.37,0.06},ink);
             add({x,-1.59,0.06},{0.10,0.10,0.53},ink);
-            add({x,-1.59,0.59},{0.48,0.46,0.10},gold);
+            add({x,-1.59,0.59},{0.48,0.46,0.10},gold,Detail::support);
         }
     }
 
@@ -353,12 +373,12 @@ struct Furniture {
         // Bed with headboard, quilt, pillows and nightstands.
         add({-4.15,5.55,0},{1.98,2.24,0.32},walnut);
         add({-4.15,6.75,0},{2.06,0.16,1.04},walnut);
-        add({-4.15,5.55,0.32},{1.96,2.24,0.24},cream);
-        add({-4.15,5.18,0.56},{2.0,1.50,0.12},blue);
-        add({-4.15,5.81,0.68},{2.0,0.24,0.05},mint);
+        add({-4.15,5.55,0.32},{1.96,2.24,0.24},cream,Detail::support);
+        add({-4.15,5.18,0.56},{2.0,1.50,0.12},blue,Detail::support);
+        add({-4.15,5.81,0.68},{2.0,0.24,0.05},mint,Detail::support);
         for (int sign : {-1,1}) {
             add({-4.15+0.46*sign,6.3,0.56},{0.82,0.48,0.16},white);
-            add({-4.15+1.35*sign,6.42,0},{0.56,0.59,0.55},wood);
+            add({-4.15+1.35*sign,6.42,0},{0.56,0.59,0.55},wood,Detail::support);
             add({-4.15+1.35*sign,6.42,0.55},{0.12,0.12,0.25},walnut);
             add({-4.15+1.35*sign,6.42,0.8},{0.31,0.31,0.25},gold);
         }
@@ -366,9 +386,9 @@ struct Furniture {
         // Cushioned bench and a slat-back chair facing the foot of the bed.
         woodBase(-4.15,3.4,1.62,0.46,0.37);
         for (int sign : {-1,1})
-            add({-4.15+sign*0.4,3.4,0.37},{0.78,0.44,0.12},sea);
+            add({-4.15+sign*0.4,3.4,0.37},{0.78,0.44,0.12},sea,Detail::support);
         woodBase(-2.58,3.47,0.62,0.60,0.38);
-        add({-2.58,3.53,0.38},{0.58,0.44,0.11},gold);
+        add({-2.58,3.53,0.38},{0.58,0.44,0.11},gold,Detail::support);
         for (int sign : {-1,1})
             add({-2.58+sign*0.22,3.26,0.38},{0.08,0.08,0.64},walnut);
         for (double z : {0.66,0.86})
@@ -382,59 +402,21 @@ struct Furniture {
         add({1.45,7.78,0},{0.61,0.49,0.42},white,Detail::bowl);
     }
 
-    void bag(Vec3 base, Vec3 size, Color color) {
+    void bag(Vec3 base, Vec3 size, Color color, Quat turn) {
         // Taper the sack toward a cinched neck and a short, flared knot.
         auto layer = [&](double width, double height) {
             const double h = height*size.z;
-            add(base,{width*size.x,width*size.y,h},color,Detail::bag);
+            add(base,{width*size.x,width*size.y,h},color,Detail::bag,turn);
             base.z += h;
         };
         layer(0.82,0.09);
         layer(1.00,0.38);
-        base.x += 0.07*size.x;
+        base += turn.rotate({0.07*size.x,0,0});
         layer(0.78,0.16);
         layer(0.48,0.12);
-        add(base,{0.24*size.x,0.22*size.y,0.10*size.z},gold);
+        add(base,{0.24*size.x,0.22*size.y,0.10*size.z},gold,Detail::plain,turn);
         base.z += 0.10*size.z;
-        add(base,{0.39*size.x,0.19*size.y,0.15*size.z},color);
-    }
-
-    struct Area {
-        Vec3 base; // Center of the supporting surface.
-        double width, depth, maxItemWidth;
-    };
-
-    void scatter(RoomIndex room, unsigned level, unsigned capacity, std::initializer_list<Area> areas) {
-        if (!level) return;
-        // Keep the lighter presets repeatable. Heavy clutter changes with each map.
-        rng.seed(level <= lightLimit ? unsigned(room) : std::random_device{}());
-        const unsigned count = (std::min(level,100u)*capacity+99)/100;
-        for (unsigned i = 0; i < count; ++i) {
-            const auto& area = areas.begin()[i%areas.size()];
-            const bool sack = rng()%3 != 0;
-            for (int attempt = 0; attempt < 150; ++attempt) {
-                const double width = area.maxItemWidth*random(0.45,1);
-                const double height = width*(sack ? random(1.0,1.3) : random(0.35,0.85));
-                Vec3 size{width,width*random(0.68,1),std::min(height,maxCartonHeight-area.base.z)};
-                if (rng()%2) std::swap(size.x,size.y);
-                Vec3 base = area.base;
-                base.x += random(-0.5,0.5)*(area.width-size.x);
-                base.y += random(-0.5,0.5)*(area.depth-size.y);
-                // Leave a small gap between items, but allow contact with the surface.
-                const Vec3 center = base+Vec3{0,0,size.z/2};
-                auto overlaps = [&](const sim::Box& box) {
-                    const Vec3 d = center-box.center, reach = box.half+size/2;
-                    return std::abs(d.x) < reach.x+0.01 && std::abs(d.y) < reach.y+0.01 &&
-                           std::abs(d.z) < reach.z-1e-9;
-                };
-                if (std::any_of(boxes.begin(),boxes.end(),overlaps)) continue;
-                if (sack) {
-                    constexpr Color colors[] = {charcoal,slate,plastic};
-                    bag(base,size,colors[rng()%3]);
-                } else add(base,size,rng()%2 ? kraft : cardboard,Detail::carton);
-                break;
-            }
-        }
+        add(base,{0.39*size.x,0.19*size.y,0.15*size.z},color,Detail::plain,turn);
     }
 
     void debris(Vec3 p, Quat turn, double w, double d) {
@@ -454,75 +436,100 @@ struct Furniture {
             section(0,split,d,h,0.018*w,random(0.08,0.40),cardboard,Detail::carton);
             section(split,w,d*random(0.65,1),h,0.018*w,-random(0.08,0.40),kraft,Detail::plain);
         } else {
-            // A bulging plastic sack slumps into two offset, tapered ends.
+            // Keep both sloping ends full depth so the projected sack covers w × d.
             constexpr Color colors[] = {charcoal,slate,plastic,0x80b9ce,0xe9ece3,0x438d83};
             const Color color = colors[rng()%std::size(colors)];
             const double h = w*random(0.12,0.57);
             const double a = w*random(0.16,0.35), b = w*random(0.16,0.35);
             section(a,w-b,d,0,h,0,color,Detail::bag);
-            section(0,a,d*random(0.48,0.95),0,0.45*a,-std::atan2(0.8*h,a),color,Detail::bag);
-            section(w-b,w,d*random(0.48,0.95),0,0.45*b,std::atan2(0.8*h,b),color,Detail::bag);
+            section(0,a,d,0,0.45*a,-std::atan2(0.8*h,a),color,Detail::bag);
+            section(w-b,w,d,0,0.45*b,std::atan2(0.8*h,b),color,Detail::bag);
         }
     }
 
-    void floorLitter(const Space& room, unsigned level, std::vector<Footprint>& occupied) {
-        if (level <= lightLimit) return;
-        const double density = (std::min(level,100u)-lightLimit)/(100.0-lightLimit);
-        const Vec3 inside = room.half-Vec3{wallThickness,wallThickness,0};
-        const double area = 4*inside.x*inside.y;
-        const int count = int(std::round(3.2*area*density));
-        for (int i = 0; i < count; ++i) {
-            // Try broad pieces first, then tuck smaller scraps into the gaps.
-            for (int attempt = 0; attempt < 60; ++attempt) {
-                const double w = random(0.26,attempt < 12 ? 0.96 : 0.56);
-                const double d = w*random(0.48,0.98);
-                const Quat turn = Quat::axisAngle({0,0,1},random(0,2*sim::pi));
-                const Vec3 x = turn.rotate({w/2,0,0}), y = turn.rotate({0,d/2,0});
-                const double rx = inside.x-std::abs(x.x)-std::abs(y.x);
-                const double ry = inside.y-std::abs(x.y)-std::abs(y.y);
-                const Vec3 p{room.center.x+random(-rx,rx),room.center.y+random(-ry,ry),0};
-                const Footprint spot{p,x,y};
-                if (std::any_of(occupied.begin(),occupied.end(),[&](const Footprint& other) {
-                    return !spot.separated(other) && !other.separated(spot);
-                })) continue;
-                occupied.push_back(spot);
-                debris(p,turn,w,d);
-                break;
+    // Random cuts leave room for one independently positioned item per piece.
+    // This lets even a dense draw fill its budget without overlapping or retrying.
+    void divide(Surface s, std::vector<Surface>& pieces) {
+        const Vec3 size = s.hi-s.lo;
+        if (std::min(size.x,size.y) < 1e-8) return;
+        const int axis = size.x > size.y ? 0 : 1;
+        if (size[axis] <= 0.85) {
+            pieces.push_back(s);
+            return;
+        }
+        auto other = s;
+        other.lo[axis] = s.hi[axis] = s.lo[axis]+random(0.3,0.7)*size[axis];
+        divide(s,pieces);
+        divide(other,pieces);
+    }
+
+    double litter(Surface s, double area) {
+        const double scale = std::sqrt(area/s.area());
+        const double w = scale*(s.hi.x-s.lo.x), d = scale*(s.hi.y-s.lo.y);
+        // Allow yaw in the remaining margin. Each rotated side extends by at
+        // most the other side times the angle in radians.
+        const double limit = std::min(sim::pi/4,(1/scale-1)*std::min(w/d,d/w));
+        const double angle = random(-limit,limit);
+        const double c = std::cos(angle), a = std::abs(std::sin(angle));
+        const double rx = (w*c+d*a)/2, ry = (d*c+w*a)/2;
+        const Vec3 p{random(s.lo.x+rx,s.hi.x-rx),random(s.lo.y+ry,s.hi.y-ry),s.hi.z};
+        const Quat turn = Quat::axisAngle({0,0,1},angle+(rng()%2)*sim::pi);
+        const double clearance = maxCartonHeight-p.z, width = std::min(w,d);
+        // Base heights on the short side, even on narrow counter rims.
+        // The tallest folded lid stays below 0.75 times its width.
+        if (rng()%2 && 0.75*width <= clearance) {
+            if (w > d) debris(p,turn*Quat::axisAngle({0,0,1},sim::pi/2),d,w);
+            else debris(p,turn,w,d);
+        } else if (rng()%2) {
+            constexpr Color colors[] = {charcoal,slate,plastic};
+            bag(p,{w,d,std::min(clearance,width*random(1,1.3))},colors[rng()%3],turn);
+        } else {
+            const double height = std::min(clearance,width*random(0.35,0.85));
+            add(p,{w,d,height},rng()%2 ? kraft : cardboard,Detail::carton,turn);
+        }
+        return w*d;
+    }
+
+    void clutter(ApartmentTrash trash, IndoorLayout& layout) {
+        const double shared = (trash.livingRoom+trash.kitchen+trash.bedroom+trash.bathroom)/4.0;
+        const double levels[] = {double(trash.livingRoom),shared,double(trash.kitchen),
+                                 double(trash.bedroom),double(trash.bathroom)};
+        if (shared > 0) rng.seed(std::random_device{}());
+        const auto fixed = boxes.size();
+        for (std::size_t r = 0; r < layout.spaces.size(); ++r) {
+            const auto& floor = boxes[r];
+            std::vector<Surface> surfaces{{floor.center-floor.half,floor.center+floor.half}};
+            for (auto i = layout.firstBox; i < fixed; ++i) {
+                const auto& box = boxes[i];
+                const Vec3 delta = box.center-floor.center;
+                if (std::abs(delta.x) >= floor.half.x || std::abs(delta.y) >= floor.half.y) continue;
+                const auto detail = finishes[i-layout.firstBox].detail;
+                if (detail != Detail::support && detail != Detail::basin) continue;
+                surfaces.push_back({box.center-box.half,box.center+box.half});
+                if (detail == Detail::basin)
+                    subtractFootprint(surfaces,box.center,{box.half.x*basinWidth,box.half.y*basinDepth,1});
+            }
+            if (r == living) subtractFootprint(surfaces,roomPad,{1,1,1});
+            for (std::size_t i = 2*layout.spaces.size(); i < fixed; ++i)
+                subtractFootprint(surfaces,boxes[i].center,boxes[i].half);
+
+            double available = 0;
+            for (const auto& s : surfaces) available += s.area();
+            layout.flatArea += available;
+            if (!levels[r]) continue;
+            std::vector<Surface> pieces;
+            for (const auto& s : surfaces) divide(s,pieces);
+            std::shuffle(pieces.begin(),pieces.end(),rng);
+            const double fraction = 0.9*std::min(levels[r],100.0)/100;
+            double remaining = fraction*available;
+            for (const auto& piece : pieces) {
+                if (remaining <= 1e-9) break;
+                // Every piece can supply at least its share. Trim the last to fit.
+                const double area = litter(piece,std::min(remaining,piece.area()*random(fraction,1)));
+                layout.trashArea += area;
+                remaining -= area;
             }
         }
-    }
-
-    void clutter(ApartmentTrash trash, const std::vector<Space>& spaces) {
-        scatter(living,trash.livingRoom,30,{
-            {{-5.2,2.2,0.47},2.32,0.68,0.52},  // Sofa seats
-            {{-2.5,1.58,0},2.0,0.92,0.50},     // Either side of the desk chair
-            {{-6.34,1.23,0},0.84,1.18,0.49},   // Left of the coffee table
-            {{-2.55,2.44,0.76},1.92,0.8,0.33}, // Desktop
-            {{-4.0,1.42,0},0.94,0.84,0.49},    // Right of the coffee table
-            {{-5.2,1.29,0.43},1.42,0.58,0.31}  // Coffee table
-        });
-        scatter(kitchen,trash.kitchen,26,{
-            {{3.85,2.46,0.93},4.12,0.78,0.40}, // Counter, avoiding the sink and stove
-            {{4.34,-0.66,1},2.32,1.14,0.40}    // Island
-        });
-        scatter(bedroom,trash.bedroom,26,{{{-3.75,4.95,0},4.16,3.5,0.64}});
-        scatter(bathroom,trash.bathroom,10,{{{1.56,9.16,0.93},0.85,0.74,0.24}});
-
-        if (std::max({trash.livingRoom,trash.kitchen,trash.bedroom,trash.bathroom}) <= lightLimit) return;
-        rng.seed(std::random_device{}());
-        const unsigned shared = (trash.livingRoom+trash.kitchen+trash.bedroom+trash.bathroom)/4;
-        // Keep a metre clear around the pad. Even the tallest folded lid is
-        // below 75 cm, so only low furniture and existing litter take space.
-        std::vector<Footprint> occupied = {{roomPad,{1,0,0},{0,1,0}}};
-        for (const auto& box : boxes) {
-            if (box.center.z <= 0 || box.center.z-box.half.z >= 0.75) continue;
-            occupied.push_back({box.center,{box.half.x,0,0},{0,box.half.y,0}});
-        }
-        floorLitter(spaces[living],trash.livingRoom,occupied);
-        floorLitter(spaces[kitchen],trash.kitchen,occupied);
-        floorLitter(spaces[bedroom],trash.bedroom,occupied);
-        floorLitter(spaces[bathroom],trash.bathroom,occupied);
-        floorLitter(spaces[hall],shared,occupied);
     }
 };
 
@@ -537,7 +544,7 @@ Map apartmentMap(ApartmentTrash trash) {
     furniture.livingRoom();
     furniture.kitchenette();
     furniture.backRooms();
-    furniture.clutter(trash,layout.spaces);
+    furniture.clutter(trash,layout);
 
     map.appearance.obstacleTexture =
         [spaces = layout.spaces, walls = layout.walls, first = layout.firstBox, finishes = std::move(furniture.finishes)]

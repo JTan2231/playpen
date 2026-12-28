@@ -150,9 +150,12 @@ int roomReport(const Scenario* preset, RoomOutput output = RoomOutput::report) {
         std::printf("Apartment %s: %zu rooms, %zu hallway, camera %g deg down\n",
                     room.guided ? "survey" : "tour",s.indoor.spaces.size()-halls,halls,room.cameraAngle);
         const auto& trash = room.trash;
-        if (trash.livingRoom || trash.kitchen || trash.bedroom || trash.bathroom)
+        if (trash.livingRoom || trash.kitchen || trash.bedroom || trash.bathroom) {
             std::printf("Trash levels (0-100): living room %u, kitchen %u, bedroom %u, bathroom %u\n",
                         trash.livingRoom,trash.kitchen,trash.bedroom,trash.bathroom);
+            std::printf("Trash covers %.2f of %.2f m² of usable flat surfaces (%.2f%%)\n",
+                        s.indoor.trashArea,s.indoor.flatArea,100*s.indoor.trashArea/s.indoor.flatArea);
+        }
     } else {
         std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n",
                     room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
@@ -573,12 +576,12 @@ int main(int argc, char** argv) try {
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
               "Options for --scenario apartment only (trash levels from 0 to 100, default 0)\n"
               "  --tour                               Fly the original scripted tour instead of exploring.\n"
-              "  --trash N                            Set all rooms. Above 50, scatter random debris across the floor.\n"
+              "  --trash N                            Randomly cover usable flat surfaces (50 = 45%%, 100 = 90%%).\n"
               "                                       The hallway uses the average of the four room levels.\n"
               "  --living-room-trash N                Override the living room floor, tables and couch.\n"
               "  --kitchen-trash N                    Override the kitchen floor and counters.\n"
-              "  --bedroom-trash N                    Override the bedroom floor.\n"
-              "  --bathroom-trash N                   Override the bathroom floor and vanity.\n"
+              "  --bedroom-trash N                    Override the bedroom floor, bed and furniture.\n"
+              "  --bathroom-trash N                   Override the bathroom floor and fixture rims.\n"
               "Options for --scenario room or --scenario apartment (quadcopter only)\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
               "                                       Apartment defaults to 52 degrees, or 40 with --tour.\n"
