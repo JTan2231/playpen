@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-// Replay tools run on Apple silicon, matching RGB8v1's little-endian header.
+// Replay requires a little-endian host, matching RGB8v1's header.
 struct Recording {
     unsigned count;
     std::vector<std::uint8_t> rgb;

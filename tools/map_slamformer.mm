@@ -2,7 +2,9 @@
 #include "recording.hpp"
 #include "../demo/raster.hpp"
 #include "../demo/viewer.hpp"
+#ifdef __APPLE__
 #import <AppKit/AppKit.h>
+#endif
 #include <cstdio>
 #include <map>
 #include <string>
@@ -93,6 +95,8 @@ void saveCloud(const std::string& path, const std::vector<Gaussian>& points) {
     if (!file) throw std::runtime_error("cannot write " + path);
 }
 
+#ifdef __APPLE__
+constexpr auto viewExtension = ".png";
 void saveView(const std::string& path, const demo::Color* pixels) {
     @autoreleasepool {
         auto* image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
@@ -111,6 +115,17 @@ void saveView(const std::string& path, const demo::Color* pixels) {
             throw std::runtime_error("cannot write " + path);
     }
 }
+#else
+constexpr auto viewExtension = ".ppm";
+void saveView(const std::string& path, const demo::Color* pixels) {
+    std::ofstream file(path,std::ios::binary);
+    file << "P6\n" << demo::width << ' ' << demo::height << "\n255\n";
+    for (int i = 0; i < demo::width*demo::height; ++i)
+        for (int shift : {16,8,0}) file.put(static_cast<char>(pixels[i] >> shift));
+    file.close();
+    if (!file) throw std::runtime_error("cannot write " + path);
+}
+#endif
 
 } // namespace
 
@@ -129,8 +144,8 @@ int main(int argc, char** argv) try {
     if (save) saveCloud(base+".ply",points);
     demo::SplatViewer viewer(std::move(points),stream.count);
     if (save) {
-        saveView(base+".png",viewer.frame());
-        std::fprintf(stderr,"Saved %s.ply and %s.png\n",base.c_str(),base.c_str());
+        saveView(base+viewExtension,viewer.frame());
+        std::fprintf(stderr,"Saved %s.ply and %s%s\n",base.c_str(),base.c_str(),viewExtension);
     }
     if (!headless) {
         demo::Window window;

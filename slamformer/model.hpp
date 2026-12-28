@@ -20,7 +20,7 @@ struct Prediction {
 class Model {
 public:
     // Load weights.bin from the packer. Each model holds one sequence.
-    // Full KV and refinement history use about 14.2 MiB per frame of capacity.
+    // Full KV and refinement history use about 14–15 MiB per frame of capacity.
     explicit Model(const char* weights, unsigned capacity = 64);
     ~Model();
 
