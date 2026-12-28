@@ -34,3 +34,6 @@
 *.swo
 *~
 .DS_Store
+
+# Local SLAM-Former checkpoint and camera recordings
+/slamformer/data/

@@ -55,3 +55,50 @@ clean:
 	rm -rf build playpen
 
 -include $(DEMO:.o=.d)
+
+# Standalone SLAM-Former, Apple silicon. The demo never links this library.
+SF_DATA = slamformer/data
+SF_URL = https://huggingface.co/Jarrome/SLAM-Former/resolve/0af12207dc1e79fc4d3fd2a191aa72085cabeda9/224/V1.1-long.pth
+SF_SHA = 5375d5cfdf2423327d71bbd38351f1219a66c68e0a1fce34ee63b058d28ccfd1
+
+.PHONY: slamformer slamformer-weights capture-apartment bench-slamformer
+slamformer: build/libslamformer.a slamformer-weights
+
+build/slamformer/kernels.metallib: slamformer/kernels.metal slamformer/attention.metal slamformer/conv.metal
+	@mkdir -p $(@D)
+	xcrun metal -std=metal3.1 -O3 -c $< -o $(@D)/kernels.air
+	xcrun metallib $(@D)/kernels.air -o $@
+
+build/slamformer/model.o: build/slamformer/kernels.metallib
+
+build/libslamformer.a: build/slamformer/model.o
+	$(AR) rcs $@ $^
+
+build/slamformer/pack: build/slamformer/pack.o
+	$(CXX) $(LDFLAGS) $^ -o $@
+
+slamformer-weights: $(SF_DATA)/weights.bin
+
+# Pack once. Do not fetch the original again on clean builds.
+$(SF_DATA)/weights.bin: | build/slamformer/pack
+	@mkdir -p $(@D)
+	curl -fL --retry 3 -C - -o $(@D)/V1.1-long.pth $(SF_URL)
+	echo "$(SF_SHA)  $(@D)/V1.1-long.pth" | shasum -a 256 -c -
+	build/slamformer/pack $(@D)/V1.1-long.pth $@.tmp
+	mv $@.tmp $@
+	rm $(@D)/V1.1-long.pth
+
+build/capture-apartment: $(SCENE) build/tools/capture_apartment.o
+	$(CXX) $(LDFLAGS) $^ -o $@
+
+capture-apartment: build/capture-apartment
+	@mkdir -p $(SF_DATA)
+	$< $(SF_DATA)/apartment.rgb
+
+build/bench-slamformer: build/tools/bench_slamformer.o build/libslamformer.a
+	$(CXX) $(LDFLAGS) $^ -framework Metal -lobjc -o $@
+
+bench-slamformer: build/bench-slamformer slamformer-weights
+	$< $(SF_DATA)/weights.bin $(SF_DATA)/apartment.rgb
+
+-include build/slamformer/model.d build/slamformer/pack.d build/tools/capture_apartment.d build/tools/bench_slamformer.d
