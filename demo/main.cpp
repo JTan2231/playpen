@@ -332,18 +332,6 @@ void terminal(const Color* pixels, const Scene& scene) {
     std::fflush(stdout);
 }
 
-void inspect(Window& window, SplatViewer viewer) {
-    ViewInput input;
-    if (!window.present(viewer.frame())) return;
-    while (!quit && window.poll(input)) {
-        if (viewer.update(input)) {
-            if (!window.present(viewer.frame())) return;
-        } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-    }
-}
-
 int play(bool useTerminal, bool once, const Cases& cases) {
     Window window;
     if (!useTerminal && !window.open(width,height,"Playpen | Robotics")) {
@@ -376,7 +364,7 @@ int play(bool useTerminal, bool once, const Cases& cases) {
         run.advance(Scene::hz/fps);
         if (run.scene.ticks == run.stop) {
             if (!useTerminal && run.scene.network) {
-                inspect(window,run.viewer(renderer.points()));
+                run.viewer(renderer.points()).inspect(window,&quit);
                 break;
             }
             index = (index + 1) % cases.size();

@@ -11,11 +11,11 @@ SCAN = build/network/wifi.o build/robots/discovery.o build/robots/search.o build
 ROBOTS = $(VEHICLES) $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
 MAPS = build/demo/indoor.o build/demo/maps.o build/demo/apartment.o
 SCENE = $(ROBOTS) $(MAPS) build/demo/routes.o build/demo/setup.o build/demo/scene.o
-RENDER = build/demo/viewer.o build/demo/render.o
-DEMO = $(SCENE) $(RENDER) build/demo/window.o build/demo/main.o
+VIEWER = build/demo/viewer.o build/demo/window.o
+DEMO = $(SCENE) $(VIEWER) build/demo/render.o build/demo/main.o
 
 ifeq ($(shell uname -s),Darwin)
-DEMO += build/demo/window_macos.o
+VIEWER += build/demo/window_macos.o
 LDLIBS += -framework AppKit -framework CoreGraphics
 endif
 
@@ -61,7 +61,7 @@ SF_DATA = slamformer/data
 SF_URL = https://huggingface.co/Jarrome/SLAM-Former/resolve/0af12207dc1e79fc4d3fd2a191aa72085cabeda9/224/V1.1-long.pth
 SF_SHA = 5375d5cfdf2423327d71bbd38351f1219a66c68e0a1fce34ee63b058d28ccfd1
 
-.PHONY: slamformer slamformer-weights capture-apartment bench-slamformer
+.PHONY: slamformer slamformer-weights capture-apartment bench-slamformer apartment-map
 slamformer: build/libslamformer.a slamformer-weights
 
 build/slamformer/kernels.metallib: slamformer/kernels.metal slamformer/attention.metal slamformer/conv.metal
@@ -101,4 +101,25 @@ build/bench-slamformer: build/tools/bench_slamformer.o build/libslamformer.a
 bench-slamformer: build/bench-slamformer slamformer-weights
 	$< $(SF_DATA)/weights.bin $(SF_DATA)/apartment.rgb
 
--include build/slamformer/model.d build/slamformer/pack.d build/tools/capture_apartment.d build/tools/bench_slamformer.d
+build/map-slamformer: build/tools/map_slamformer.o $(VIEWER) build/libslamformer.a
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -framework Metal -lobjc -o $@
+
+# make apartment-map [SAVE=directory [HEADLESS=1]]
+apartment-map: build/capture-apartment build/map-slamformer slamformer-weights
+	@set -e; \
+	if [ -n "$$SAVE" ]; then \
+		mkdir -p "$$SAVE"; stream="$$SAVE/apartment.rgb"; \
+		set -- --save "$$SAVE"; \
+		if [ "$$HEADLESS" = 1 ]; then set -- "$$@" --no-view; fi; \
+	elif [ "$$HEADLESS" = 1 ]; then \
+		echo "HEADLESS=1 requires a destination, e.g. SAVE=build/map" >&2; exit 1; \
+	else \
+		stream=$$(mktemp "$${TMPDIR:-/tmp}/apartment.XXXXXXXX"); \
+		trap 'unlink "$$stream"' EXIT; \
+	fi; \
+	echo "Recording apartment tour..."; \
+	build/capture-apartment "$$stream" --tour; \
+	build/map-slamformer $(SF_DATA)/weights.bin "$$stream" "$$@"
+
+-include build/slamformer/model.d build/slamformer/pack.d build/tools/capture_apartment.d \
+         build/tools/bench_slamformer.d build/tools/map_slamformer.d

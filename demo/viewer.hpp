@@ -3,6 +3,7 @@
 #include "../robots/splat.hpp"
 #include "color.hpp"
 #include "window.hpp"
+#include <csignal>
 #include <optional>
 #include <vector>
 
@@ -15,6 +16,8 @@ public:
     explicit SplatViewer(std::vector<Gaussian> splats,
                          const char* emptyMessage = "NO SURFACES RECONSTRUCTED",
                          std::optional<std::size_t> discoveries = {}, bool points = false);
+    SplatViewer(std::vector<Gaussian> cloud, std::size_t cameraFrames);
+    void inspect(Window& window, const volatile std::sig_atomic_t* quit = nullptr);
     bool update(const ViewInput& input);
     const Color* frame();
     static void preview(std::vector<Color>& pixels, int w, int h, const std::vector<Gaussian>& model,
@@ -32,7 +35,7 @@ private:
     double homeScale = 1;
     std::vector<Gaussian> model;
     std::vector<Color> background, pixels;
-    bool showPoints;
+    bool showPoints, pointCloud = false;
 };
 
 } // namespace demo

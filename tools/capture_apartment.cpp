@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 
 namespace {
@@ -33,8 +34,9 @@ void downsample(const RgbFrame& image, std::uint8_t* out) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::fprintf(stderr,"Usage: %s output.rgb\n",argv[0]);
+    const bool tour = argc == 3 && !std::strcmp(argv[2],"--tour");
+    if (argc != 2 && !tour) {
+        std::fprintf(stderr,"Usage: %s output.rgb [--tour]\n",argv[0]);
         return 1;
     }
     std::ofstream file(argv[1], std::ios::binary);
@@ -49,7 +51,10 @@ int main(int argc, char** argv) {
     apartment.room->guided = false;
     apartment.room->cameraAngle = 40;
     demo::Scene scene(demo::setupFor(&apartment, true));
-    constexpr int count = 48, first = 2*robots::tickRate, stride = 3*robots::framePeriod;
+    constexpr int first = 2*robots::tickRate, stride = 3*robots::framePeriod;
+    // The short benchmark stops at the bedroom. For mapping, keep recording
+    // through the bathroom and the return to the living room before landing.
+    const int count = tour ? 1 + (21*robots::tickRate - first)/stride : 48;
     static_assert(first%robots::framePeriod == 0);
 
     // 32-byte header followed by tight top-left RGB8 frames. Frame n was

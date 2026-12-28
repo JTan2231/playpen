@@ -1,8 +1,10 @@
 #include "viewer.hpp"
 #include "hud.hpp"
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <limits>
+#include <thread>
 #include <utility>
 
 namespace demo {
@@ -60,11 +62,11 @@ void draw(Color* pixels, const Ellipse& e, int w, int top, int bottom) {
     }
 }
 
-void controls(Color* pixels, std::size_t count, double zoom, bool points) {
+void controls(Color* pixels, std::size_t count, double zoom, bool points, bool cloud) {
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, aqua = 0x36edd9;
     char label[48];
-    text(pixels,28,18,points ? "CENTERS" : "ROOM SCAN",light,3);
-    std::snprintf(label,sizeof label,"%zu GAUSSIANS",count);
+    text(pixels,28,18,cloud ? "APARTMENT" : points ? "CENTERS" : "ROOM SCAN",light,3);
+    std::snprintf(label,sizeof label,"%zu %s",count,cloud ? "POINTS" : "GAUSSIANS");
     text(pixels,228,22,label,aqua);
     std::snprintf(label,sizeof label,"%4.0f%%",100*zoom);
     text(pixels,876,22,"ZOOM",muted);
@@ -108,9 +110,17 @@ SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage,
     reset();
 }
 
+SplatViewer::SplatViewer(std::vector<Gaussian> cloud, std::size_t cameraFrames)
+    : SplatViewer(std::move(cloud),"NO POINTS RECONSTRUCTED",{},true) {
+    pointCloud = true;
+    char label[48];
+    std::snprintf(label,sizeof label,"SLAMFORMER / %zu FRAMES",cameraFrames);
+    text(background.data(),524,22,label,0xe3edf8);
+}
+
 void SplatViewer::reset() {
     view = {};
-    view.fit(model,width-72,bottom-top-56,showPoints);
+    view.fit(model,width-72,bottom-top-56,showPoints || pointCloud);
     homeScale = view.scale;
 }
 
@@ -209,10 +219,22 @@ void SplatViewer::preview(std::vector<Color>& pixels, int w, int h, const std::v
     camera.render(model,pixels.data(),w,h,0,points);
 }
 
+void SplatViewer::inspect(Window& window, const volatile std::sig_atomic_t* quit) {
+    ViewInput input;
+    if (!window.present(frame())) return;
+    while ((!quit || !*quit) && window.poll(input)) {
+        if (update(input)) {
+            if (!window.present(frame())) return;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+}
+
 const Color* SplatViewer::frame() {
     pixels = background;
     view.render(model,pixels.data(),width,height,top,showPoints);
-    controls(pixels.data(),model.size(),view.scale/homeScale,showPoints);
+    controls(pixels.data(),model.size(),view.scale/homeScale,showPoints,pointCloud);
     return pixels.data();
 }
 
