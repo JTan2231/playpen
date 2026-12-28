@@ -93,7 +93,7 @@ build/capture-apartment: $(SCENE) build/tools/capture_apartment.o
 
 capture-apartment: build/capture-apartment
 	@mkdir -p $(SF_DATA)
-	$< $(SF_DATA)/apartment.rgb
+	$< $(SF_DATA)/apartment.rgb --trash "$${TRASH:-0}"
 
 build/bench-slamformer: build/tools/bench_slamformer.o build/libslamformer.a
 	$(CXX) $(LDFLAGS) $^ -framework Metal -lobjc -o $@
@@ -104,7 +104,7 @@ bench-slamformer: build/bench-slamformer slamformer-weights
 build/map-slamformer: build/tools/map_slamformer.o $(VIEWER) build/libslamformer.a
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -framework Metal -lobjc -o $@
 
-# make apartment-map [SAVE=directory [HEADLESS=1]]
+# make apartment-map [TRASH=0-100] [SAVE=directory [HEADLESS=1]]
 apartment-map: build/capture-apartment build/map-slamformer slamformer-weights
 	@set -e; \
 	if [ -n "$$SAVE" ]; then \
@@ -117,8 +117,8 @@ apartment-map: build/capture-apartment build/map-slamformer slamformer-weights
 		stream=$$(mktemp "$${TMPDIR:-/tmp}/apartment.XXXXXXXX"); \
 		trap 'unlink "$$stream"' EXIT; \
 	fi; \
-	echo "Recording apartment tour..."; \
-	build/capture-apartment "$$stream" --tour; \
+	echo "Recording apartment tour (trash $${TRASH:-0})..."; \
+	build/capture-apartment "$$stream" --tour --trash "$${TRASH:-0}"; \
 	build/map-slamformer $(SF_DATA)/weights.bin "$$stream" "$$@"
 
 -include build/slamformer/model.d build/slamformer/pack.d build/tools/capture_apartment.d \

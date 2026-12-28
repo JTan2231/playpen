@@ -1,5 +1,6 @@
 #include "../demo/scene.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -34,9 +35,19 @@ void downsample(const RgbFrame& image, std::uint8_t* out) {
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool tour = argc == 3 && !std::strcmp(argv[2],"--tour");
-    if (argc != 2 && !tour) {
-        std::fprintf(stderr,"Usage: %s output.rgb [--tour]\n",argv[0]);
+    const bool tour = argc > 2 && !std::strcmp(argv[2],"--tour");
+    const int next = tour ? 3 : 2;
+    unsigned trash = 0;
+    if (argc == next+2 && !std::strcmp(argv[next],"--trash")) {
+        const char* value = argv[next+1];
+        const char* end = value + std::strlen(value);
+        const auto parsed = std::from_chars(value,end,trash);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || trash > 100) {
+            std::fprintf(stderr,"Expected --trash to be an integer from 0 to 100.\n");
+            return 1;
+        }
+    } else if (argc != next) {
+        std::fprintf(stderr,"Usage: %s output.rgb [--tour] [--trash 0-100]\n",argv[0]);
         return 1;
     }
     std::ofstream file(argv[1], std::ios::binary);
@@ -50,6 +61,7 @@ int main(int argc, char** argv) {
     auto apartment = *demo::findScenario("apartment");
     apartment.room->guided = false;
     apartment.room->cameraAngle = 40;
+    apartment.room->trash = {trash,trash,trash,trash};
     demo::Scene scene(demo::setupFor(&apartment, true));
     constexpr int first = 2*robots::tickRate, stride = 3*robots::framePeriod;
     // The short benchmark stops at the bedroom. For mapping, keep recording
