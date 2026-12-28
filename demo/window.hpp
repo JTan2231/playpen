@@ -7,7 +7,7 @@ namespace demo {
 // Drag distances in screen pixels, zoom in wheel clicks (positive zooms in).
 struct ViewInput {
     int orbitX = 0, orbitY = 0, panX = 0, panY = 0, zoom = 0;
-    bool reset = false, redraw = false, swapViews = false, toggleMap = false;
+    bool reset = false, redraw = false, swapViews = false, toggleMap = false, togglePoints = false;
 
     static constexpr int step = 24;
     bool key(unsigned character);

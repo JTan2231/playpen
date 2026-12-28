@@ -78,7 +78,8 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     return phase;
 }
 
-inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount, bool showGrid) {
+inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount,
+                      bool showGrid, bool showPoints) {
     using namespace robots;
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
@@ -171,15 +172,15 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
             text(image,443,72,number,light,1);
         }
         std::snprintf(number,sizeof number,"%zu GAUSSIANS",scanCount);
-        title(scan,"LIVE SPLAT",number);
-        if (room.guided) {
-            rect(532,65,20,20,aqua);
-            text(image,537,68,"M",0x0e1722);
-            text(image,559,72,showGrid ? "PLAN" : "GRID",light,1);
-        }
-        rect(603,65,20,20,aqua);
-        text(image,608,68,"G",0x0e1722);
-        text(image,630,72,"SWAP VIEWS",light,1);
+        title(scan,showPoints ? "LIVE POINTS" : "LIVE SPLAT",number);
+        auto shortcut = [&](int x, const char* key, const char* action) {
+            rect(x,65,20,20,aqua);
+            text(image,x+5,68,key,0x0e1722);
+            text(image,x+26,72,action,light,1);
+        };
+        shortcut(536,"P",showPoints ? "SPLATS" : "POINTS");
+        if (room.guided) shortcut(604,"M",showGrid ? "PLAN" : "GRID");
+        shortcut(660,"G","SWAP");
 
         rect(inset.x-2,inset.y-2,inset.w+4,2,rule);
         rect(inset.x-2,inset.y+inset.h,inset.w+4,2,rule);

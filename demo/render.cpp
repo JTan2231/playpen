@@ -335,7 +335,7 @@ void Renderer::indoorViews(const Scene& scene) {
     if (scanPixels.size() != std::size_t(panel.w*panel.h) || tick < scanTick ||
         scene.ticks < refreshTick || (tick != scanTick && scene.ticks-refreshTick >= Scene::hz/4)) {
         const auto model = tick < 0 ? std::vector<Gaussian>{} : scene.network->host().preview();
-        SplatViewer::preview(scanPixels,panel.w,panel.h,model);
+        SplatViewer::preview(scanPixels,panel.w,panel.h,model,showPoints);
         scanCount = model.size();
         scanTick = tick;
         refreshTick = scene.ticks;
@@ -418,7 +418,7 @@ const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
         drawGrid(pixels.data(),scene.network->host(),expanded ? inset : overview);
     else if (!scene.hasRover())
         highlightDrone(pixels.data(),raster,scene.drone(),expanded ? inset : overview);
-    telemetry(pixels.data(),scene,expanded,scanCount,showGrid && scene.guided());
+    telemetry(pixels.data(),scene,expanded,scanCount,showGrid && scene.guided(),showPoints);
     return pixels.data();
 }
 

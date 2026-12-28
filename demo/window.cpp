@@ -9,6 +9,7 @@ bool demo::ViewInput::key(unsigned character) {
         case 's': case 'S': panY += step; break;
         case 'g': case 'G': swapViews = !swapViews; break;
         case 'm': case 'M': toggleMap = !toggleMap; break;
+        case 'p': case 'P': togglePoints = !togglePoints; break;
         case '+': case '=': ++zoom; break;
         case '-': --zoom; break;
         case 'r': case 'R': *this = {}; reset = true; break;

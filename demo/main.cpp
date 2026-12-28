@@ -101,17 +101,19 @@ struct Playback {
         return false;
     }
 
-    SplatViewer viewer() const {
+    SplatViewer viewer(bool points) const {
         const auto& wifi = scene.scenario->room->wifi;
         const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
                             : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
                             : "NO SURFACES RECONSTRUCTED";
         const auto& host = scene.network->host();
-        return SplatViewer(host.splats(),message,host.discovery().total());
+        return SplatViewer(host.splats(),message,host.discovery().total(),points);
     }
 };
 
-int roomReport(const Scenario* preset, bool capture = false) {
+enum class RoomOutput { report, splat, points };
+
+int roomReport(const Scenario* preset, RoomOutput output = RoomOutput::report) {
     Playback run(preset,false);
     const auto& s = run.scene;
     const auto& room = *preset->room;
@@ -133,8 +135,8 @@ int roomReport(const Scenario* preset, bool capture = false) {
                 ++interiorTicks[s.currentSpace];
         }
     }
-    if (capture) {
-        auto viewer = run.viewer();
+    if (output != RoomOutput::report) {
+        auto viewer = run.viewer(output == RoomOutput::points);
         return writeImage(viewer.frame());
     }
     const auto& host = s.network->host();
@@ -367,13 +369,14 @@ int play(bool useTerminal, bool once, const Cases& cases) {
         if (!useTerminal && !window.poll(input)) break;
         if (input.swapViews && run.scene.network) renderer.swapViews();
         if (input.toggleMap && run.scene.guided()) renderer.toggleMap();
+        if (input.togglePoints && run.scene.network) renderer.togglePoints();
         const Color* pixels = run.frame(renderer);
         if (useTerminal) terminal(pixels,run.scene);
         else if (!window.present(pixels)) break;
         run.advance(Scene::hz/fps);
         if (run.scene.ticks == run.stop) {
             if (!useTerminal && run.scene.network) {
-                inspect(window,run.viewer());
+                inspect(window,run.viewer(renderer.points()));
                 break;
             }
             index = (index + 1) % cases.size();
@@ -548,7 +551,10 @@ int main(int argc, char** argv) try {
     if (argc == 1 || (argc == 2 && (option("--once") || option("--terminal"))))
         return play(option("--terminal"),option("--once"),cases);
     if (argc == 2 && option("--headless")) return report(cases);
-    if (argc == 2 && option("--splat") && preset && preset->room) return roomReport(preset,true);
+    if (option("--splat") && preset && preset->room) {
+        if (argc == 2) return roomReport(preset,RoomOutput::splat);
+        if (argc == 3 && !std::strcmp(argv[2],"--points")) return roomReport(preset,RoomOutput::points);
+    }
     if (!reel && (argc == 3 || (argc == 4 && option("--camera")))) {
         const char* number = argv[argc-1];
         char* end;
@@ -608,7 +614,8 @@ int main(int argc, char** argv) try {
               "Guided flights also report new candidates per visit and the reason the search ended.\n"
               "Both indoor flights show a live Gaussian preview. Press G in the window to swap it with the floor plan.\n"
               "During guided flight, press M to switch between the floor plan and the host's occupancy grid.\n"
-              "The full Gaussian viewer opens after landing. --splat writes that view as PPM.\n"
+              "Press P in the live preview or after landing to toggle opaque, one-pixel Gaussian centers.\n"
+              "After landing, the full viewer opens. --splat writes it as PPM. Use --splat --points for centers.\n"
               "Default: loop the 24 s demo. --faults (motors) and --sensors play eight seconds per case.\n"
               "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               IndoorSource::minSpaces,IndoorSource::maxSpaces,SurveySearch::groupSize,

@@ -2,6 +2,7 @@
 #include "hud.hpp"
 #include <array>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace demo {
@@ -59,10 +60,10 @@ void draw(Color* pixels, const Ellipse& e, int w, int top, int bottom) {
     }
 }
 
-void controls(Color* pixels, std::size_t count, double zoom) {
+void controls(Color* pixels, std::size_t count, double zoom, bool points) {
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, aqua = 0x36edd9;
     char label[48];
-    text(pixels,28,18,"ROOM SCAN",light,3);
+    text(pixels,28,18,points ? "CENTERS" : "ROOM SCAN",light,3);
     std::snprintf(label,sizeof label,"%zu GAUSSIANS",count);
     text(pixels,228,22,label,aqua);
     std::snprintf(label,sizeof label,"%4.0f%%",100*zoom);
@@ -74,17 +75,18 @@ void controls(Color* pixels, std::size_t count, double zoom) {
         text(pixels,x+12*(int(std::strlen(key))+1),606,action,light);
     };
     hint(28,"LEFT DRAG","ORBIT");
-    hint(291,"RIGHT DRAG","PAN");
-    hint(542,"SCROLL","ZOOM");
-    hint(757,"R","RESET");
+    hint(255,"RIGHT DRAG","PAN");
+    hint(470,"SCROLL","ZOOM");
+    hint(649,"P",points ? "SPLATS" : "POINTS");
+    hint(792,"R","RESET");
     hint(924,"Q","QUIT");
 }
 
 } // namespace
 
 SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage,
-                         std::optional<std::size_t> discoveries)
-    : model(std::move(splats)), background(width*height,0x0e1722) {
+                         std::optional<std::size_t> discoveries, bool points)
+    : model(std::move(splats)), background(width*height,0x0e1722), showPoints(points) {
     for (int y = top; y < bottom; ++y) {
         for (int x = 0; x < width; ++x) {
             const int u = x-width/2, v = y-height/2;
@@ -103,22 +105,27 @@ SplatViewer::SplatViewer(std::vector<Gaussian> splats, const char* emptyMessage,
         return;
     }
 
-    home.fit(model,width-72,bottom-top-56);
-    view = home;
+    reset();
 }
 
-bool SplatViewer::View::fit(const std::vector<Gaussian>& model, int w, int h) {
-    // Fit the middle 99% in each dimension so a few bad depth
-    // estimates cannot shrink the whole room. Keep all splats for viewing.
+void SplatViewer::reset() {
+    view = {};
+    view.fit(model,width-72,bottom-top-56,showPoints);
+    homeScale = view.scale;
+}
+
+bool SplatViewer::View::fit(const std::vector<Gaussian>& model, int w, int h, bool allCenters) {
+    // Normally frame the middle 99% of front-facing splats. In the
+    // diagnostic view the outliers themselves are worth inspecting.
     const Axes axes(azimuth,elevation);
     std::vector<Vec3> points;
     points.reserve(model.size());
     for (const auto& g : model) {
-        if (dot(g.normal,axes.eye) > 0) points.push_back(axes.project(g.center));
+        if (allCenters || dot(g.normal,axes.eye) > 0) points.push_back(axes.project(g.center));
     }
     if (points.empty()) return false;
     Vec3 lo, hi;
-    const auto trim = points.size()/200;
+    const auto trim = allCenters ? 0 : points.size()/200;
     for (int i = 0; i < 3; ++i) {
         auto less = [i](const Vec3& a, const Vec3& b) { return a[i] < b[i]; };
         std::nth_element(points.begin(),points.begin()+trim,points.end(),less);
@@ -133,20 +140,35 @@ bool SplatViewer::View::fit(const std::vector<Gaussian>& model, int w, int h) {
 }
 
 bool SplatViewer::update(const ViewInput& input) {
-    if (input.reset) view = home;
+    if (input.togglePoints) showPoints = !showPoints;
+    if (input.reset) reset();
     if (!(input.orbitX || input.orbitY || input.panX || input.panY || input.zoom))
-        return input.reset || input.redraw;
+        return input.reset || input.redraw || input.togglePoints;
     view.azimuth -= input.orbitX*0.007;
     view.elevation = std::clamp(view.elevation + input.orbitY*0.007,-sim::pi/2,sim::pi/2);
-    view.scale = std::clamp(view.scale*std::pow(1.16,input.zoom),0.2*home.scale,10*home.scale);
+    view.scale = std::clamp(view.scale*std::pow(1.16,input.zoom),0.2*homeScale,10*homeScale);
     const Axes axes(view.azimuth,view.elevation);
     view.target -= (input.panX*axes.right + input.panY*axes.down)/view.scale;
     return true;
 }
 
 void SplatViewer::View::render(const std::vector<Gaussian>& model, Color* pixels,
-                               int w, int h, int margin) const {
+                               int w, int h, int margin, bool points) const {
     const Axes axes(azimuth,elevation);
+    if (points) {
+        // Include back faces. Only the nearest center owns a shared pixel.
+        std::vector<double> depth(w*h,-std::numeric_limits<double>::infinity());
+        for (const auto& g : model) {
+            const Vec3 p = axes.project(g.center-target);
+            const int x = std::lround(w/2 + scale*p.x), y = std::lround(h/2 + scale*p.y);
+            if (x < 0 || x >= w || y < margin || y >= h-margin) continue;
+            const int i = y*w+x;
+            if (p.z <= depth[i]) continue;
+            depth[i] = p.z;
+            pixels[i] = g.color;
+        }
+        return;
+    }
     std::vector<Ellipse> visible;
     visible.reserve(model.size());
     for (const auto& g : model) {
@@ -171,25 +193,26 @@ void SplatViewer::View::render(const std::vector<Gaussian>& model, Color* pixels
     for (const auto& e : visible) draw(pixels,e,w,margin,h-margin);
 }
 
-void SplatViewer::preview(std::vector<Color>& pixels, int w, int h, const std::vector<Gaussian>& model) {
+void SplatViewer::preview(std::vector<Color>& pixels, int w, int h, const std::vector<Gaussian>& model,
+                          bool points) {
     pixels.assign(w*h,0x19283a);
     if (model.empty()) return;
     View camera;
     // The first patch can be a wall facing away from the usual view.
-    if (!camera.fit(model,w*5/6,h*5/6)) {
+    if (!camera.fit(model,w*5/6,h*5/6,points)) {
         camera.azimuth += sim::pi;
         camera.elevation = -camera.elevation;
-        camera.fit(model,w*5/6,h*5/6);
+        camera.fit(model,w*5/6,h*5/6,points);
     }
     // Leave room for the scan to grow during takeoff.
     camera.scale = std::min(camera.scale,w/6.);
-    camera.render(model,pixels.data(),w,h,0);
+    camera.render(model,pixels.data(),w,h,0,points);
 }
 
 const Color* SplatViewer::frame() {
     pixels = background;
-    view.render(model,pixels.data(),width,height,top);
-    controls(pixels.data(),model.size(),view.scale/home.scale);
+    view.render(model,pixels.data(),width,height,top,showPoints);
+    controls(pixels.data(),model.size(),view.scale/homeScale,showPoints);
     return pixels.data();
 }
 
