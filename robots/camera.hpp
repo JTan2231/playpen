@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,13 @@ struct CameraMount {
     sim::Quat rotation{};
 };
 
+// Pre-shaded, two-sided world triangles replace the visual boxes from first onward.
+struct ObstacleMesh {
+    struct Face { sim::Vec3 a, b, c; std::uint32_t color; };
+    std::size_t first = 0;
+    std::vector<Face> faces;
+};
+
 // Supplied by the environment, independently of the robot's calibration.
 struct CameraAppearance {
     // Optional 0xRRGGBB colors for obstacle zero's top, other bodies,
@@ -38,6 +46,7 @@ struct CameraAppearance {
     using Texture = std::function<std::uint32_t(std::size_t index, int axis, sim::Vec3 point,
                                                 sim::Vec3 half, std::uint32_t color)>;
     Texture obstacleTexture{};
+    std::shared_ptr<const ObstacleMesh> obstacleMesh;
 };
 
 struct Camera : CameraAppearance {

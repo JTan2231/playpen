@@ -1,9 +1,12 @@
 #pragma once
 
-#include "scene.hpp"
-#include "raster.hpp"
+#include "../graphics/raster.hpp"
+#include "../simulation/scene.hpp"
 
 namespace demo {
+
+using graphics::Color;
+using simulation::Scene;
 
 class Renderer {
 public:
@@ -15,8 +18,8 @@ public:
     bool points() const { return showPoints; }
 
 private:
-    Raster raster;
-    std::vector<Sample> saved;
+    graphics::Raster raster;
+    std::vector<graphics::Sample> saved;
     std::vector<Color> background, pixels;
 
     bool expanded = false, showGrid = false, showPoints = false;

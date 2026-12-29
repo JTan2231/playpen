@@ -1,0 +1,8 @@
+name: nightstand
+parts:
+  - name: body
+    shape: box
+    position: [0, 0, 0]
+    size: [0.56, 0.59, 0.55]
+    color: "#d78746"
+    supports_clutter: top

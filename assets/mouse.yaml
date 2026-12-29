@@ -1,0 +1,7 @@
+name: mouse
+parts:
+  - name: body
+    shape: box
+    position: [0, 0, 0]
+    size: [0.09, 0.14, 0.04]
+    color: "#fff3db"

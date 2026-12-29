@@ -1,10 +1,13 @@
 #include "hud.hpp"
 #include "render.hpp"
-#include "viewer.hpp"
-#include "window.hpp"
+#include "../environments/indoor.hpp"
+#include "../graphics/viewer.hpp"
+#include "../graphics/window.hpp"
+#include "../simulation/scene.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cctype>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -26,7 +29,10 @@
 
 namespace {
 using namespace demo;
+using namespace graphics;
 using namespace robots;
+using namespace simulation;
+using environments::IndoorSource;
 using Clock = std::chrono::steady_clock;
 using Cases = std::vector<const Scenario*>;
 volatile std::sig_atomic_t quit = 0;
@@ -147,12 +153,21 @@ int roomReport(const Scenario* preset, RoomOutput output = RoomOutput::report) {
     const auto& discovery = host.discovery();
     const auto halls = s.indoor.hallCount();
     if (room.apartment) {
-        std::printf("Apartment %s: %zu rooms, %zu hallway, camera %g deg down\n",
-                    room.guided ? "survey" : "tour",s.indoor.spaces.size()-halls,halls,room.cameraAngle);
-        const auto& trash = room.trash;
-        if (trash.livingRoom || trash.kitchen || trash.bedroom || trash.bathroom)
-            std::printf("Trash levels (0-100): living room %u, kitchen %u, bedroom %u, bathroom %u\n",
-                        trash.livingRoom,trash.kitchen,trash.bedroom,trash.bathroom);
+        std::printf("Apartment %s: %zu rooms, %zu hallway%s, camera %g deg down\n",
+                    room.guided ? "survey" : "tour",s.indoor.spaces.size()-halls,halls,halls == 1 ? "" : "s",room.cameraAngle);
+        if (s.indoor.trashArea > 0) {
+            std::printf("Trash levels (0-100): ");
+            bool first = true;
+            for (const auto& space : s.indoor.spaces) {
+                std::string name = space.name;
+                for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+                std::printf("%s%s %g",first ? "" : ", ",name.c_str(),space.trashLevel);
+                first = false;
+            }
+            std::putchar('\n');
+            std::printf("Scattered trash covers %.2f of %.2f m² of usable flat surfaces (%.2f%%)\n",
+                        s.indoor.trashArea,s.indoor.flatArea,100*s.indoor.trashArea/s.indoor.flatArea);
+        }
     } else {
         std::printf("Room %s: seed %u, %zu rooms, %zu hallway%s, %zu boxes, camera %g deg down\n",
                     room.guided ? "survey" : "circuit",s.indoor.seed,s.indoor.spaces.size()-halls,halls,
@@ -187,11 +202,11 @@ int roomReport(const Scenario* preset, RoomOutput output = RoomOutput::report) {
             const auto& space = s.indoor.spaces[i];
             if (interiorTicks[i]) ++(space.hall ? hallsInside : roomsInside);
             const auto count = std::count_if(model.begin(),model.end(),[&](const Gaussian& g) {
-                const auto d = g.center + roomPad - space.center;
+                const auto d = g.center + s.indoor.launchPad - space.center;
                 return std::abs(d.x) < space.half.x && std::abs(d.y) < space.half.y &&
                        std::abs(d.z) < space.half.z + 0.1; // Allow for floor depth uncertainty.
             });
-            const std::string name = *space.name ? space.name :
+            const std::string name = !space.name.empty() ? space.name :
                 (space.hall ? "Hall " : "Room ") + std::to_string(i+1);
             std::printf("  %-12s %5.1f s, %td Gaussians\n",name.c_str(),interiorTicks[i]*Scene::dt,count);
         }
@@ -385,7 +400,6 @@ int play(bool useTerminal, bool once, const Cases& cases) {
 bool roomOptions(Room& room, int& argc, char**& argv) {
     auto& wifi = room.wifi;
     auto& noise = room.noise;
-    unsigned trash = 0;
     std::set<std::string_view> seen;
     while (argc > 1) {
         const std::string_view name = argv[1];
@@ -393,21 +407,27 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         int consumed = 2;
         const bool noiseLevel = name == "--imu-noise" || name == "--camera-noise" || name == "--actuator-noise";
         const bool layout = name == "--seed" || name == "--spaces";
-        unsigned* trashLevel = nullptr;
-        if (name == "--trash") trashLevel = &trash;
+        std::optional<unsigned>* trashLevel = nullptr;
+        if (name == "--trash") trashLevel = &room.trash.all;
         else if (name == "--living-room-trash") trashLevel = &room.trash.livingRoom;
         else if (name == "--kitchen-trash") trashLevel = &room.trash.kitchen;
         else if (name == "--bedroom-trash") trashLevel = &room.trash.bedroom;
         else if (name == "--bathroom-trash") trashLevel = &room.trash.bathroom;
-        if (trashLevel && !room.apartment) {
+        if ((trashLevel || name == "--scene") && !room.apartment) {
             std::fprintf(stderr,"Use %s with --scenario apartment.\n",argv[1]);
             return false;
         }
         if (layout && room.apartment) {
-            std::fprintf(stderr,"The apartment has a fixed layout. Use %s with --scenario room.\n",argv[1]);
+            std::fprintf(stderr,"Use %s with --scenario room. Apartment layouts come from --scene.\n",argv[1]);
             return false;
         }
-        if (trashLevel || noiseLevel || layout || name == "--quad-network" || name == "--host-network") {
+        if (name == "--scene") {
+            if (!*value) {
+                std::fprintf(stderr,"Expected a YAML file after --scene.\n");
+                return false;
+            }
+            room.sceneFile = value;
+        } else if (trashLevel || noiseLevel || layout || name == "--quad-network" || name == "--host-network") {
             std::uint32_t number;
             const auto* end = value + std::strlen(value);
             const auto parsed = std::from_chars(value,end,number);
@@ -481,13 +501,6 @@ bool roomOptions(Room& room, int& argc, char**& argv) {
         }
         room.guided = true;
     } else if (seen.count("--tour")) room.guided = false;
-    // Apply defaults last so explicit levels take precedence in either order.
-    if (seen.count("--trash")) {
-        if (!seen.count("--living-room-trash")) room.trash.livingRoom = trash;
-        if (!seen.count("--kitchen-trash")) room.trash.kitchen = trash;
-        if (!seen.count("--bedroom-trash")) room.trash.bedroom = trash;
-        if (!seen.count("--bathroom-trash")) room.trash.bathroom = trash;
-    }
     if (seen.count("--noisy")) {
         if (!seen.count("--imu-noise")) noise.imu = SensorNoise::standard;
         if (!seen.count("--camera-noise")) noise.camera = SensorNoise::standard;
@@ -571,14 +584,15 @@ int main(int argc, char** argv) try {
               "Options for --scenario room only\n"
               "  --seed N                             Reproduce a random layout and camera angle.\n"
               "  --spaces N                           Total rooms and hallways from %u to %u (default random 6 to 10).\n"
-              "Options for --scenario apartment only (trash levels from 0 to 100, default 0)\n"
+              "Options for --scenario apartment only (trash levels from 0 to 100)\n"
+              "  --scene FILE                         Load an apartment YAML file (default scenes/apartment.yaml).\n"
               "  --tour                               Fly the original scripted tour instead of exploring.\n"
-              "  --trash N                            Set all rooms. Above 50, scatter random debris across the floor.\n"
-              "                                       The hallway uses the average of the four room levels.\n"
+              "  --trash N                            Randomly cover usable flat surfaces (50 = 45%%, 100 = 90%%).\n"
+              "                                       Overrides scene defaults. Hallways use the average room level.\n"
               "  --living-room-trash N                Override the living room floor, tables and couch.\n"
               "  --kitchen-trash N                    Override the kitchen floor and counters.\n"
-              "  --bedroom-trash N                    Override the bedroom floor.\n"
-              "  --bathroom-trash N                   Override the bathroom floor and vanity.\n"
+              "  --bedroom-trash N                    Override the bedroom floor, bed and furniture.\n"
+              "  --bathroom-trash N                   Override the bathroom floor and fixture rims.\n"
               "Options for --scenario room or --scenario apartment (quadcopter only)\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down. Default random in room.\n"
               "                                       Apartment defaults to 52 degrees, or 40 with --tour.\n"

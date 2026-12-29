@@ -1,0 +1,13 @@
+name: lamp
+parts:
+  - name: post
+    shape: box
+    position: [0, 0, 0]
+    size: [0.12, 0.12, 0.25]
+    color: "#875134"
+
+  - name: shade
+    shape: box
+    position: [0, 0, 0.25]
+    size: [0.31, 0.31, 0.25]
+    color: "#ffb341"

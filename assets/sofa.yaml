@@ -1,0 +1,70 @@
+name: sofa
+parts:
+  - name: base
+    shape: box
+    position: [0, 0, 0]
+    size: [2.76, 0.98, 0.29]
+    color: "#318588"
+
+  - name: left_seat
+    shape: box
+    position: [-0.78, -0.15, 0.29]
+    size: [0.76, 0.68, 0.18]
+    color: "#69bcad"
+    supports_clutter: top
+
+  - name: left_back
+    shape: box
+    position: [-0.78, 0.34, 0.29]
+    size: [0.76, 0.3, 0.68]
+    color: "#318588"
+
+  - name: middle_seat
+    shape: box
+    position: [0, -0.15, 0.29]
+    size: [0.76, 0.68, 0.18]
+    color: "#69bcad"
+    supports_clutter: top
+
+  - name: middle_back
+    shape: box
+    position: [0, 0.34, 0.29]
+    size: [0.76, 0.3, 0.68]
+    color: "#318588"
+
+  - name: right_seat
+    shape: box
+    position: [0.78, -0.15, 0.29]
+    size: [0.76, 0.68, 0.18]
+    color: "#69bcad"
+    supports_clutter: top
+
+  - name: right_back
+    shape: box
+    position: [0.78, 0.34, 0.29]
+    size: [0.76, 0.3, 0.68]
+    color: "#318588"
+
+  - name: left_arm
+    shape: box
+    position: [-1.27, 0, 0.29]
+    size: [0.22, 0.98, 0.4]
+    color: "#318588"
+
+  - name: left_pillow
+    shape: box
+    position: [-0.93, 0.08, 0.47]
+    size: [0.4, 0.22, 0.38]
+    color: "#ffb341"
+
+  - name: right_arm
+    shape: box
+    position: [1.27, 0, 0.29]
+    size: [0.22, 0.98, 0.4]
+    color: "#318588"
+
+  - name: right_pillow
+    shape: box
+    position: [0.93, 0.08, 0.47]
+    size: [0.4, 0.22, 0.38]
+    color: "#fff3db"

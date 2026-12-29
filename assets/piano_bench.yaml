@@ -1,0 +1,14 @@
+name: piano_bench
+parts:
+  - name: base
+    shape: box
+    position: [0, 0, 0]
+    size: [0.48, 0.29, 0.38]
+    color: "#875134"
+
+  - name: seat
+    shape: box
+    position: [0, 0, 0.38]
+    size: [0.74, 0.36, 0.09]
+    color: "#253348"
+    supports_clutter: top

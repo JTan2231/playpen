@@ -1,0 +1,8 @@
+name: cooktop
+parts:
+  - name: cooktop
+    shape: box
+    position: [0, 0, 0]
+    size: [0.78, 0.65, 0.035]
+    color: "#253348"
+    paint: burners

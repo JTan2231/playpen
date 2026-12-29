@@ -1,0 +1,32 @@
+name: desk
+parts:
+  - name: front_left_leg
+    shape: box
+    position: [-0.87, -0.31, 0]
+    size: [0.08, 0.08, 0.68]
+    color: "#875134"
+
+  - name: back_left_leg
+    shape: box
+    position: [-0.87, 0.31, 0]
+    size: [0.08, 0.08, 0.68]
+    color: "#875134"
+
+  - name: front_right_leg
+    shape: box
+    position: [0.87, -0.31, 0]
+    size: [0.08, 0.08, 0.68]
+    color: "#875134"
+
+  - name: back_right_leg
+    shape: box
+    position: [0.87, 0.31, 0]
+    size: [0.08, 0.08, 0.68]
+    color: "#875134"
+
+  - name: top
+    shape: box
+    position: [0, 0, 0.68]
+    size: [1.92, 0.8, 0.08]
+    color: "#d78746"
+    supports_clutter: top

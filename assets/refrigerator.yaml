@@ -1,0 +1,19 @@
+name: refrigerator
+parts:
+  - name: body
+    shape: box
+    position: [0, 0, 0]
+    size: [0.88, 0.86, 1.94]
+    color: "#c4d1d6"
+
+  - name: divider
+    shape: box
+    position: [0, -0.45, 1.31]
+    size: [0.87, 0.04, 0.045]
+    color: "#253348"
+
+  - name: handle
+    shape: box
+    position: [-0.31, -0.46, 0.71]
+    size: [0.05, 0.06, 0.46]
+    color: "#253348"

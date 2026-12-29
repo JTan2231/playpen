@@ -1,0 +1,7 @@
+name: pillow
+parts:
+  - name: pillow
+    shape: box
+    position: [0, 0, 0]
+    size: [0.82, 0.48, 0.16]
+    color: "#f8fbff"
