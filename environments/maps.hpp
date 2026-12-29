@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-namespace demo {
+namespace environments {
 
 // Each source builds a fresh environment, including the surfaces cameras see.
 struct Map {
@@ -34,4 +34,4 @@ struct ApartmentTrash {
 
 Map apartmentMap(ApartmentTrash trash = {}, const char* sceneFile = nullptr);
 
-} // namespace demo
+} // namespace environments

@@ -3,9 +3,9 @@
 #include "scenarios.hpp"
 #include <functional>
 
-namespace demo {
+namespace simulation {
 
-// A demo pairs a map source with placements and robot factories. Each run
+// A setup pairs a map source with placements and robot factories. Each run
 // gets a fresh map, its own sensor sources and independent controller state.
 template<class Robot>
 struct Spawn {
@@ -14,7 +14,7 @@ struct Spawn {
 };
 
 struct Setup {
-    MapSource map;
+    environments::MapSource map;
     Spawn<robots::QuadRobot> quad;
     std::optional<Spawn<robots::RoverRobot>> rover{};
     std::optional<Scenario> scenario{};
@@ -23,4 +23,4 @@ struct Setup {
 
 Setup setupFor(const Scenario* scenario = nullptr, bool cameraOnly = false);
 
-} // namespace demo
+} // namespace simulation

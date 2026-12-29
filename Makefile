@@ -9,14 +9,14 @@ SCAN = build/network/wifi.o build/robots/discovery.o build/robots/search.o build
        build/robots/features.o build/robots/vio.o build/robots/tracking.o \
        build/robots/reconstruction.o build/robots/network.o
 ROBOTS = $(VEHICLES) $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
-MAPS = build/demo/indoor.o build/demo/maps.o build/demo/apartment.o \
-       build/demo/apartment_paint.o build/demo/apartment_clutter.o
-SCENE = $(ROBOTS) $(MAPS) build/demo/routes.o build/demo/setup.o build/demo/scene.o
-VIEWER = build/demo/viewer.o build/demo/window.o
-DEMO = $(SCENE) $(VIEWER) build/demo/render.o build/demo/main.o
+ENVIRONMENTS = build/environments/indoor.o build/environments/maps.o build/environments/apartment.o \
+               build/environments/apartment_paint.o build/environments/apartment_clutter.o
+SIMULATION = $(ROBOTS) $(ENVIRONMENTS) build/simulation/routes.o build/simulation/setup.o build/simulation/scene.o
+GRAPHICS = build/graphics/viewer.o build/graphics/window.o
+DEMO = $(SIMULATION) $(GRAPHICS) build/demo/render.o build/demo/main.o
 
 ifeq ($(shell uname -s),Darwin)
-VIEWER += build/demo/window_macos.o
+GRAPHICS += build/graphics/window_macos.o
 LDLIBS += -framework AppKit -framework CoreGraphics
 endif
 
@@ -26,7 +26,7 @@ all: playpen
 playpen: $(DEMO)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-build/demo/apartment.o: CPPFLAGS += -DPLAYPEN_ROOT='"$(CURDIR)"'
+build/environments/apartment.o: CPPFLAGS += -DPLAYPEN_ROOT='"$(CURDIR)"'
 
 build/%.o: %.cpp
 	@mkdir -p $(@D)
@@ -91,7 +91,7 @@ $(SF_DATA)/weights.bin: | build/slamformer/pack
 	mv $@.tmp $@
 	rm $(@D)/V1.1-long.pth
 
-build/capture-apartment: $(SCENE) build/tools/capture_apartment.o
+build/capture-apartment: $(SIMULATION) build/tools/capture_apartment.o
 	$(CXX) $(LDFLAGS) $^ -o $@
 
 capture-apartment: build/capture-apartment
@@ -104,7 +104,7 @@ build/bench-slamformer: build/tools/bench_slamformer.o build/libslamformer.a
 bench-slamformer: build/bench-slamformer slamformer-weights
 	$< $(SF_DATA)/weights.bin $(SF_DATA)/apartment.rgb
 
-build/map-slamformer: build/tools/map_slamformer.o $(VIEWER) build/libslamformer.a
+build/map-slamformer: build/tools/map_slamformer.o $(GRAPHICS) build/libslamformer.a
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -framework Metal -lobjc -o $@
 
 # make apartment-map [TRASH=0-100] [SAVE=directory [HEADLESS=1]]

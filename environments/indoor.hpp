@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace demo {
+namespace environments {
 
 // Floor and carton finishes used by the simulator.
 constexpr std::uint32_t roomFloor = 0xc5d1d8, roomSeam = 0x92a5b3;
@@ -75,4 +75,4 @@ struct IndoorLayout {
 
 IndoorLayout makeIndoor(const IndoorSource& source, std::vector<sim::Box>& obstacles);
 
-} // namespace demo
+} // namespace environments

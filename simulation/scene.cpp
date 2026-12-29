@@ -1,9 +1,10 @@
 #include "scene.hpp"
 #include <utility>
 
-namespace demo {
+namespace simulation {
 
 using namespace robots;
+using namespace environments;
 
 Scene::Scene(const Scenario* preset) : Scene(setupFor(preset)) {}
 
@@ -61,4 +62,4 @@ void Scene::recordVisit() {
     }
 }
 
-} // namespace demo
+} // namespace simulation

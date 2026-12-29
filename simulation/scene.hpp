@@ -5,14 +5,14 @@
 #include <vector>
 #include <cassert>
 
-namespace demo {
+namespace simulation {
 
 struct Scene {
     static constexpr int hz = robots::tickRate, duration = 24;
     static constexpr double dt = 1.0 / hz;
 
     sim::World world;
-    IndoorLayout indoor;
+    environments::IndoorLayout indoor;
     robots::CameraAppearance appearance;
     std::optional<robots::RoverRobot> rover;
     robots::QuadRobot quad;
@@ -49,11 +49,11 @@ struct Scene {
     void step();
 
 private:
-    Scene(const Setup& setup, Map map);
+    Scene(const Setup& setup, environments::Map map);
     std::vector<bool> visited;
     std::size_t quadIndex() const { return hasRover() ? 1 : 0; }
     void sampleSensors();
     void recordVisit();
 };
 
-} // namespace demo
+} // namespace simulation

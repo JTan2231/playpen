@@ -6,7 +6,7 @@
 #include <random>
 #include <utility>
 
-namespace demo::apartment {
+namespace environments::apartment {
 namespace {
 
 using sim::Vec3;
@@ -406,4 +406,4 @@ void addClutter(Map& map, const std::vector<Finish>& finishes, const Clutter& cl
         map.appearance.obstacleMesh = std::make_shared<robots::ObstacleMesh>(std::move(piles.mesh));
 }
 
-} // namespace demo::apartment
+} // namespace environments::apartment

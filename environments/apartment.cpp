@@ -8,7 +8,7 @@
 #define PLAYPEN_ROOT "."
 #endif
 
-namespace demo {
+namespace environments {
 namespace {
 
 using namespace apartment;
@@ -291,4 +291,4 @@ Map apartmentMap(ApartmentTrash trash, const char* sceneFile) {
     return map;
 }
 
-} // namespace demo
+} // namespace environments

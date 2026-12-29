@@ -1,12 +1,13 @@
 #pragma once
 
 #include "color.hpp"
+#include "font.hpp"
 #include "../physics/math.hpp"
 #include <algorithm>
 #include <type_traits>
 #include <vector>
 
-namespace demo {
+namespace graphics {
 
 using sim::Vec3;
 using sim::Quat;
@@ -16,6 +17,15 @@ constexpr int pitch = 2*width;
 constexpr double ca = 0.9659258263, sa = 0.2588190451;
 constexpr double ce = 0.7547095802, se = 0.6560590290;
 constexpr Vec3 eye{sa*ce, -ca*ce, se};
+
+inline void text(Color* image, int x, int y, const char* str, Color ink, int size = 2) {
+    for (; *str && x+5*size <= width; ++str, x += 6*size) {
+        const auto* columns = glyph(*str);
+        for (int j = 0; j < 7*size; ++j)
+            for (int i = 0; i < 5*size; ++i)
+                if (columns[i/size] & (1 << (j/size))) image[(y+j)*width + x+i] = ink;
+    }
+}
 
 inline Color average(Color a, Color b, Color c, Color d) {
     constexpr Color rb = 0xff00ff, g = 0x00ff00;
@@ -142,4 +152,4 @@ struct Raster {
     }
 };
 
-} // namespace demo
+} // namespace graphics

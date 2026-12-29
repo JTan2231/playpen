@@ -1,12 +1,16 @@
 #include "render.hpp"
 #include "hud.hpp"
-#include "paint.hpp"
-#include "viewer.hpp"
+#include "../environments/paint.hpp"
+#include "../graphics/viewer.hpp"
 
 namespace demo {
 
+using namespace environments;
+using namespace graphics;
 using namespace sim;
-using namespace robots;
+using robots::Quadcopter;
+using robots::Rover;
+
 namespace {
 
 constexpr Color rubber = 0x222733, steel = 0x535e6b;
@@ -226,16 +230,16 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
 
 // Top-down view of the host's local grid. The corrected pose, cell colors
 // and destination all come from the host, independent of the scene geometry.
-void drawGrid(Color* image, const ScanNode& host, Panel panel) {
+void drawGrid(Color* image, const robots::ScanNode& host, Panel panel) {
     const auto pose = host.estimate();
-    constexpr double cell = Navigation::resolution;
+    constexpr double cell = robots::Navigation::resolution;
     const int size = panel.w/112;
     const int cx = panel.w/2, cy = panel.h/2;
     const int gx = std::lround(pose.position.x/cell), gy = std::lround(pose.position.y/cell);
     for (int y = -cy/size-1; y <= cy/size+1; ++y) {
         for (int x = -cx/size-1; x <= cx/size+1; ++x) {
             const int left = cx+x*size-size/2, top = cy+y*size-size/2;
-            const Vec3 p{(gx+x)*cell,(gy-y)*cell,surveyAltitude};
+            const Vec3 p{(gx+x)*cell,(gy-y)*cell,robots::surveyAltitude};
             const Color c = gridColor(host.occupancy(p));
             for (int v = std::max(0,top); v < std::min(panel.h,top+size); ++v) {
                 Color* row = image+(panel.y+v)*width+panel.x;

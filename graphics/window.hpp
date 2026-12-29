@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace demo {
+namespace graphics {
 
 // Drag distances in screen pixels, zoom in wheel clicks (positive zooms in).
 struct ViewInput {
@@ -40,4 +40,4 @@ private:
 #endif
 };
 
-} // namespace demo
+} // namespace graphics

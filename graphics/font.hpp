@@ -1,6 +1,6 @@
 #pragma once
 
-namespace demo {
+namespace graphics {
 
 // Five vertical columns, low bit at the top.
 inline const unsigned char* glyph(char c) {
@@ -21,4 +21,4 @@ inline const unsigned char* glyph(char c) {
                 ? c-'A'+10 : c == '.' ? 36 : c == '/' ? 37 : c == '%' ? 38 : 39];
 }
 
-} // namespace demo
+} // namespace graphics

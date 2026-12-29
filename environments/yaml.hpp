@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace demo::yaml {
+namespace environments::yaml {
 
 // Scene files use indentation, lists, inline [] and {} collections, and
 // plain or quoted scalars. Preserve declaration order when reading rooms.
@@ -272,4 +272,4 @@ public:
     Node root() const { return {path,&data}; }
 };
 
-} // namespace demo::yaml
+} // namespace environments::yaml

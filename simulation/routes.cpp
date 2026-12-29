@@ -1,10 +1,11 @@
 #include "routes.hpp"
 #include <algorithm>
 
-namespace demo {
+namespace simulation {
 
 using namespace sim;
 using namespace robots;
+using namespace environments;
 
 Vec3 course(double distance) {
     double s = std::fmod(distance, lap);
@@ -66,4 +67,4 @@ std::optional<Target> courseFlight(double t) {
     return transit(t, path[i-1], path[i]);
 }
 
-} // namespace demo
+} // namespace simulation

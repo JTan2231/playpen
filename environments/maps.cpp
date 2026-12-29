@@ -1,7 +1,7 @@
 #include "maps.hpp"
 #include "paint.hpp"
 
-namespace demo {
+namespace environments {
 
 Map courseMap() {
     Map map;
@@ -26,4 +26,4 @@ Map IndoorSource::operator()() const {
     return map;
 }
 
-} // namespace demo
+} // namespace environments

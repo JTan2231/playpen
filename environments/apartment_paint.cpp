@@ -1,12 +1,12 @@
 #include "apartment.hpp"
-#include "font.hpp"
 #include "paint.hpp"
+#include "../graphics/font.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string_view>
 #include <utility>
 
-namespace demo::apartment {
+namespace environments::apartment {
 namespace {
 
 using sim::Vec3;
@@ -58,7 +58,7 @@ Color calendar(double x, double y, Color background) {
         const double u = x+3*label.size()-0.5, v = y+3.5;
         if (u < 0 || u >= 6*label.size() || v < 0 || v >= 7) return false;
         const int col = int(u)%6;
-        return col < 5 && (glyph(label[int(u)/6])[col] & (1 << int(v)));
+        return col < 5 && (graphics::glyph(label[int(u)/6])[col] & (1 << int(v)));
     };
     if (y > 0.25 && std::abs(std::abs(x)-0.25) < 0.025) return graphite;
     if (y > 0.32) return background;
@@ -216,4 +216,4 @@ void applyPaint(Map& map, std::vector<RoomPaint> rooms, std::vector<Finish> fini
         };
 }
 
-} // namespace demo::apartment
+} // namespace environments::apartment

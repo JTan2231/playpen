@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-namespace demo {
+namespace graphics {
 
 using robots::Gaussian;
 
@@ -38,4 +38,4 @@ private:
     bool showPoints, pointCloud = false;
 };
 
-} // namespace demo
+} // namespace graphics

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <random>
 
-namespace demo {
+namespace environments {
 namespace {
 
 using sim::Box;
@@ -163,4 +163,4 @@ IndoorLayout makeIndoor(const IndoorSource& source, std::vector<sim::Box>& obsta
     return layout;
 }
 
-} // namespace demo
+} // namespace environments

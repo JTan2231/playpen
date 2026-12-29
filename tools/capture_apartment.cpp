@@ -1,4 +1,4 @@
-#include "../demo/scene.hpp"
+#include "../simulation/scene.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -53,11 +53,11 @@ int main(int argc, char** argv) try {
     }
     // Match --scenario apartment --tour. Capture every third quad camera
     // sample after takeoff and skip the network and reconstruction.
-    auto apartment = *demo::findScenario("apartment");
+    auto apartment = *simulation::findScenario("apartment");
     apartment.room->guided = false;
     apartment.room->cameraAngle = 40;
     if (argc == next+2) apartment.room->trash.all = trash;
-    demo::Scene scene(demo::setupFor(&apartment, true));
+    simulation::Scene scene(simulation::setupFor(&apartment, true));
     std::ofstream file(argv[1], std::ios::binary);
     if (!file) {
         std::perror(argv[1]);

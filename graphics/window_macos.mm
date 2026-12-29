@@ -22,7 +22,7 @@
 }
 @end
 
-namespace demo {
+namespace graphics {
 
 struct Window::MacWindow {
     NSWindow* window;
@@ -138,4 +138,4 @@ bool Window::present(const std::uint32_t* pixels) {
     }
 }
 
-} // namespace demo
+} // namespace graphics

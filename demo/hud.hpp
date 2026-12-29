@@ -1,14 +1,18 @@
 #pragma once
 
-#include "font.hpp"
-#include "raster.hpp"
-#include "scene.hpp"
-#include "paint.hpp"
+#include "../environments/maps.hpp"
+#include "../graphics/raster.hpp"
+#include "../simulation/scene.hpp"
 #include <cstdio>
 #include <cstring>
 #include <string>
 
 namespace demo {
+
+using graphics::Color;
+using graphics::text;
+using graphics::width;
+using simulation::Scene;
 
 struct Panel { int x, y, w, h; };
 constexpr Panel overview{28,92,672,441}, inset{738,92,256,168};
@@ -21,15 +25,6 @@ inline Color gridColor(robots::Navigation::Occupancy status) {
         case Cell::clear: return 0x218c7e;
         case Cell::flown: return 0x58b8d5;
         default: return 0x1a2a3d;
-    }
-}
-
-inline void text(Color* image, int x, int y, const char* str, Color ink, int size = 2) {
-    for (; *str && x+5*size <= width; ++str, x += 6*size) {
-        const auto* columns = glyph(*str);
-        for (int j = 0; j < 7*size; ++j)
-            for (int i = 0; i < 5*size; ++i)
-                if (columns[i/size] & (1 << (j/size))) image[(y+j)*width + x+i] = ink;
     }
 }
 
@@ -164,10 +159,10 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
             std::snprintf(number,sizeof number,"%zu/%zu VISITED",scene.spacesVisited(),scene.indoor.spaces.size());
             title(plan,"FLOOR PLAN",number);
             const auto halls = scene.indoor.hallCount(), rooms = scene.indoor.spaces.size()-halls;
-            rect(334,71,9,9,room.apartment ? apartmentWood : roomFloor);
+            rect(334,71,9,9,room.apartment ? environments::apartmentWood : environments::roomFloor);
             std::snprintf(number,sizeof number,"%zu ROOM%s",rooms,rooms == 1 ? "" : "S");
             text(image,351,72,number,light,1);
-            rect(426,71,9,9,room.apartment ? apartmentRunner : hallFloor);
+            rect(426,71,9,9,room.apartment ? environments::apartmentRunner : environments::hallFloor);
             std::snprintf(number,sizeof number,"%zu HALL%s",halls,halls == 1 ? "" : "S");
             text(image,443,72,number,light,1);
         }

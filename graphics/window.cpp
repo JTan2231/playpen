@@ -1,6 +1,6 @@
 #include "window.hpp"
 
-bool demo::ViewInput::key(unsigned character) {
+bool graphics::ViewInput::key(unsigned character) {
     switch (character) {
         case 27: case 'q': case 'Q': return false;
         case 'a': case 'A': panX -= step; break;
@@ -30,7 +30,7 @@ bool demo::ViewInput::key(unsigned character) {
 #include <unistd.h>
 #include <vector>
 
-namespace demo {
+namespace graphics {
 namespace {
 
 using Word = std::uint32_t;
@@ -249,15 +249,15 @@ bool Window::present(const std::uint32_t* pixels) {
     return request(socket_, {62, pixmap_, window_, gc_, 0, 0, pack(width_, height_)});
 }
 
-} // namespace demo
+} // namespace graphics
 
 #elif !defined(__APPLE__)
 
-namespace demo {
+namespace graphics {
 Window::~Window() = default;
 bool Window::open(int, int, const char*) { return false; }
 bool Window::poll(ViewInput&) { return false; }
 bool Window::present(const std::uint32_t*) { return false; }
-} // namespace demo
+} // namespace graphics
 
 #endif

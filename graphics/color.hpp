@@ -2,7 +2,7 @@
 
 #include "../robots/color.hpp"
 
-namespace demo {
+namespace graphics {
 using robots::Color;
 using robots::mix;
-} // namespace demo
+} // namespace graphics

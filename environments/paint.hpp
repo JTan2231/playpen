@@ -1,13 +1,16 @@
 #pragma once
 
-#include "color.hpp"
 #include "maps.hpp"
+#include "../robots/color.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iterator>
 
-namespace demo {
+namespace environments {
+
+using robots::Color;
+using robots::mix;
 
 // Shared by the on-board cameras and the overhead display.
 constexpr std::uint32_t orange = 0xff7826, teal = padMark, white = 0xf8fbff;
@@ -133,4 +136,4 @@ inline std::uint32_t paint(double x, double y) {
     return c;
 }
 
-} // namespace demo
+} // namespace environments

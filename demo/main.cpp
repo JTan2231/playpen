@@ -1,7 +1,9 @@
 #include "hud.hpp"
 #include "render.hpp"
-#include "viewer.hpp"
-#include "window.hpp"
+#include "../environments/indoor.hpp"
+#include "../graphics/viewer.hpp"
+#include "../graphics/window.hpp"
+#include "../simulation/scene.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -27,7 +29,10 @@
 
 namespace {
 using namespace demo;
+using namespace graphics;
 using namespace robots;
+using namespace simulation;
+using environments::IndoorSource;
 using Clock = std::chrono::steady_clock;
 using Cases = std::vector<const Scenario*>;
 volatile std::sig_atomic_t quit = 0;

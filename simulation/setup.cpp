@@ -1,9 +1,10 @@
 #include "setup.hpp"
 #include "routes.hpp"
 
-namespace demo {
+namespace simulation {
 
 using namespace robots;
+using namespace environments;
 
 Setup setupFor(const Scenario* scenario, bool cameraOnly) {
     if (scenario && scenario->room) {
@@ -48,4 +49,4 @@ Setup setupFor(const Scenario* scenario, bool cameraOnly) {
     return setup;
 }
 
-} // namespace demo
+} // namespace simulation

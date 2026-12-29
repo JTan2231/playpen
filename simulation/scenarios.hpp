@@ -1,18 +1,18 @@
 #pragma once
 
-#include "maps.hpp"
+#include "../environments/maps.hpp"
 #include "../robots/robot.hpp"
 #include "../robots/network.hpp"
 #include <cstring>
 #include <optional>
 
-namespace demo {
+namespace simulation {
 
 using robots::SensorFault;
 using robots::ticksAt;
 
 struct Room {
-    IndoorSource map{};
+    environments::IndoorSource map{};
     double cameraAngle = 45; // Degrees down from body forward.
     bool apartment = false;
     const char* sceneFile = nullptr;
@@ -21,7 +21,7 @@ struct Room {
     double minGain = robots::defaultMinGain;
     robots::SensorNoise noise{};
     unsigned actuatorNoise = robots::defaultActuatorNoise;
-    ApartmentTrash trash{};
+    environments::ApartmentTrash trash{};
 };
 
 inline constexpr Room apartmentPreset = [] {
@@ -92,4 +92,4 @@ inline const Scenario* findScenario(const char* id) {
     return nullptr;
 }
 
-} // namespace demo
+} // namespace simulation

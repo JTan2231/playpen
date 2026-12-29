@@ -1,13 +1,14 @@
 #include "viewer.hpp"
-#include "hud.hpp"
+#include "raster.hpp"
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <thread>
 #include <utility>
 
-namespace demo {
+namespace graphics {
 namespace {
 
 constexpr int top = 56, bottom = height - 56;
@@ -238,4 +239,4 @@ const Color* SplatViewer::frame() {
     return pixels.data();
 }
 
-} // namespace demo
+} // namespace graphics

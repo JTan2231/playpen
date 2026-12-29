@@ -1,9 +1,11 @@
 #pragma once
 
-#include "color.hpp"
 #include "maps.hpp"
+#include "../robots/color.hpp"
 
-namespace demo::apartment {
+namespace environments::apartment {
+
+using robots::Color;
 
 // Surface paint and the area available for clutter are independent.
 enum class Detail { plain, monitor, keyboard, piano, burners, basin, bowl };
@@ -48,4 +50,4 @@ struct Clutter {
 
 void addClutter(Map& map, const std::vector<Finish>& finishes, const Clutter& clutter);
 
-} // namespace demo::apartment
+} // namespace environments::apartment

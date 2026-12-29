@@ -1,7 +1,7 @@
 // Offline mapping only sees a camera recording, never the simulator scene.
 #include "recording.hpp"
-#include "../demo/raster.hpp"
-#include "../demo/viewer.hpp"
+#include "../graphics/raster.hpp"
+#include "../graphics/viewer.hpp"
 #import <AppKit/AppKit.h>
 #include <cstdio>
 #include <map>
@@ -93,15 +93,15 @@ void saveCloud(const std::string& path, const std::vector<Gaussian>& points) {
     if (!file) throw std::runtime_error("cannot write " + path);
 }
 
-void saveView(const std::string& path, const demo::Color* pixels) {
+void saveView(const std::string& path, const graphics::Color* pixels) {
     @autoreleasepool {
         auto* image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
-            pixelsWide:demo::width pixelsHigh:demo::height bitsPerSample:8 samplesPerPixel:3
+            pixelsWide:graphics::width pixelsHigh:graphics::height bitsPerSample:8 samplesPerPixel:3
             hasAlpha:NO isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
-            bytesPerRow:3*demo::width bitsPerPixel:24];
+            bytesPerRow:3*graphics::width bitsPerPixel:24];
         auto* rgb = image.bitmapData;
         if (!rgb) throw std::runtime_error("cannot allocate preview image");
-        for (int i = 0; i < demo::width*demo::height; ++i) {
+        for (int i = 0; i < graphics::width*graphics::height; ++i) {
             *rgb++ = pixels[i] >> 16;
             *rgb++ = pixels[i] >> 8;
             *rgb++ = pixels[i];
@@ -127,14 +127,14 @@ int main(int argc, char** argv) try {
     std::fprintf(stderr,"%zu colored points\n",points.size());
     const std::string base = save ? std::string(argv[4]) + "/apartment" : "";
     if (save) saveCloud(base+".ply",points);
-    demo::SplatViewer viewer(std::move(points),stream.count);
+    graphics::SplatViewer viewer(std::move(points),stream.count);
     if (save) {
         saveView(base+".png",viewer.frame());
         std::fprintf(stderr,"Saved %s.ply and %s.png\n",base.c_str(),base.c_str());
     }
     if (!headless) {
-        demo::Window window;
-        if (!window.open(demo::width,demo::height,"Playpen | SLAM-Former apartment map"))
+        graphics::Window window;
+        if (!window.open(graphics::width,graphics::height,"Playpen | SLAM-Former apartment map"))
             throw std::runtime_error("no display available. Use make apartment-map SAVE=build/map HEADLESS=1");
         viewer.inspect(window);
     }
