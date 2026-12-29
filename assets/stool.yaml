@@ -1,0 +1,20 @@
+name: stool
+parts:
+  - name: base
+    shape: box
+    position: [0, 0, 0]
+    size: [0.37, 0.37, 0.06]
+    color: "#253348"
+
+  - name: post
+    shape: box
+    position: [0, 0, 0.06]
+    size: [0.1, 0.1, 0.53]
+    color: "#253348"
+
+  - name: seat
+    shape: box
+    position: [0, 0, 0.59]
+    size: [0.48, 0.46, 0.1]
+    color: "#ffb341"
+    supports_clutter: top

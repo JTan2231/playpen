@@ -1,0 +1,7 @@
+name: litter
+generator: litter
+parameters:
+  # Creased sheets, with cans, bottles and packets scattered on top.
+  color: ["#aa754b", "#e5bf89", "#c29562", "#ece8d9", "#d6dfe2", "#8399ac", "#536678", "#38414c", "#e2d9cf"]
+  labels: ["#d34630", "#146c87", "#438372", "#e9a526", "#385489", "#953947", "#e67733"]
+collision: bounding_box

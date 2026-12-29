@@ -5,6 +5,7 @@
 #include <array>
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace demo {
@@ -40,7 +41,8 @@ struct IndoorSource {
 struct Space {
     sim::Vec3 center, half;
     bool hall;
-    const char* name = "";
+    std::string name{};
+    double trashLevel = 0;
 };
 
 struct Door {
@@ -55,7 +57,7 @@ struct Wall {
 };
 
 struct IndoorLayout {
-    // Launch room, main hallway, opposite room, then any branches.
+    sim::Vec3 launchPad = roomPad;
     std::vector<Space> spaces;
     std::vector<Door> doors;
     std::vector<Wall> walls;

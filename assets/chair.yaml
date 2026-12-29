@@ -1,0 +1,63 @@
+name: chair
+parts:
+  - name: front_left_leg
+    shape: box
+    position: [-0.22, -0.21, 0]
+    size: [0.08, 0.08, 0.3]
+    color: "#875134"
+
+  - name: back_left_leg
+    shape: box
+    position: [-0.22, 0.21, 0]
+    size: [0.08, 0.08, 0.3]
+    color: "#875134"
+
+  - name: front_right_leg
+    shape: box
+    position: [0.22, -0.21, 0]
+    size: [0.08, 0.08, 0.3]
+    color: "#875134"
+
+  - name: back_right_leg
+    shape: box
+    position: [0.22, 0.21, 0]
+    size: [0.08, 0.08, 0.3]
+    color: "#875134"
+
+  - name: top
+    shape: box
+    position: [0, 0, 0.3]
+    size: [0.62, 0.6, 0.08]
+    color: "#d78746"
+    supports_clutter: top
+
+  - name: cushion
+    shape: box
+    position: [0, 0.06, 0.38]
+    size: [0.58, 0.44, 0.11]
+    color: "#ffb341"
+    supports_clutter: top
+
+  - name: left_post
+    shape: box
+    position: [-0.22, -0.21, 0.38]
+    size: [0.08, 0.08, 0.64]
+    color: "#875134"
+
+  - name: right_post
+    shape: box
+    position: [0.22, -0.21, 0.38]
+    size: [0.08, 0.08, 0.64]
+    color: "#875134"
+
+  - name: lower_slat
+    shape: box
+    position: [0, -0.21, 0.66]
+    size: [0.36, 0.07, 0.14]
+    color: "#d78746"
+
+  - name: upper_slat
+    shape: box
+    position: [0, -0.21, 0.86]
+    size: [0.36, 0.07, 0.14]
+    color: "#d78746"

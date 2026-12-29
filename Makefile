@@ -9,7 +9,8 @@ SCAN = build/network/wifi.o build/robots/discovery.o build/robots/search.o build
        build/robots/features.o build/robots/vio.o build/robots/tracking.o \
        build/robots/reconstruction.o build/robots/network.o
 ROBOTS = $(VEHICLES) $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
-MAPS = build/demo/indoor.o build/demo/maps.o build/demo/apartment.o
+MAPS = build/demo/indoor.o build/demo/maps.o build/demo/apartment.o \
+       build/demo/apartment_paint.o build/demo/apartment_clutter.o
 SCENE = $(ROBOTS) $(MAPS) build/demo/routes.o build/demo/setup.o build/demo/scene.o
 VIEWER = build/demo/viewer.o build/demo/window.o
 DEMO = $(SCENE) $(VIEWER) build/demo/render.o build/demo/main.o
@@ -24,6 +25,8 @@ all: playpen
 
 playpen: $(DEMO)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/demo/apartment.o: CPPFLAGS += -DPLAYPEN_ROOT='"$(CURDIR)"'
 
 build/%.o: %.cpp
 	@mkdir -p $(@D)
@@ -93,7 +96,7 @@ build/capture-apartment: $(SCENE) build/tools/capture_apartment.o
 
 capture-apartment: build/capture-apartment
 	@mkdir -p $(SF_DATA)
-	$< $(SF_DATA)/apartment.rgb --trash "$${TRASH:-0}"
+	$< $(SF_DATA)/apartment.rgb $${TRASH:+--trash "$$TRASH"}
 
 build/bench-slamformer: build/tools/bench_slamformer.o build/libslamformer.a
 	$(CXX) $(LDFLAGS) $^ -framework Metal -lobjc -o $@
@@ -117,8 +120,8 @@ apartment-map: build/capture-apartment build/map-slamformer slamformer-weights
 		stream=$$(mktemp "$${TMPDIR:-/tmp}/apartment.XXXXXXXX"); \
 		trap 'unlink "$$stream"' EXIT; \
 	fi; \
-	echo "Recording apartment tour (trash $${TRASH:-0})..."; \
-	build/capture-apartment "$$stream" --tour --trash "$${TRASH:-0}"; \
+	echo "Recording apartment tour (trash $${TRASH:-scene defaults})..."; \
+	build/capture-apartment "$$stream" --tour $${TRASH:+--trash "$$TRASH"}; \
 	build/map-slamformer $(SF_DATA)/weights.bin "$$stream" "$$@"
 
 -include build/slamformer/model.d build/slamformer/pack.d build/tools/capture_apartment.d \

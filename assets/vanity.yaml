@@ -1,0 +1,15 @@
+name: vanity
+parts:
+  - name: base
+    shape: box
+    position: [0, 0, 0]
+    size: [0.8, 0.68, 0.83]
+    color: "#318588"
+
+  - name: sink
+    shape: box
+    position: [0, 0, 0.83]
+    size: [0.85, 0.74, 0.1]
+    color: "#f8fbff"
+    paint: basin
+    supports_clutter: rim

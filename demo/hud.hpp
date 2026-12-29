@@ -116,7 +116,7 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     if (preset && preset->room) {
         const auto& room = *preset->room;
         if (room.apartment) {
-            text(image,452,25,scene.indoor.spaces[scene.currentSpace].name,aqua);
+            text(image,452,25,scene.indoor.spaces[scene.currentSpace].name.c_str(),aqua);
         } else {
             std::snprintf(number,sizeof number,"SEED %u",scene.indoor.seed);
             text(image,room.guided ? 400 : 420,25,number,muted);

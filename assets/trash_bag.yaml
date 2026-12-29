@@ -1,0 +1,7 @@
+name: trash_bag
+generator: tied_bag
+parameters:
+  # Use one quoted color or a palette for random variation.
+  color: ["#182334", "#263244", "#394952", "#496562", "#91a8b3"]
+  folds: 8
+collision: bounding_box

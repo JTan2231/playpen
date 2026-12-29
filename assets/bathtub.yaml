@@ -1,0 +1,9 @@
+name: bathtub
+parts:
+  - name: tub
+    shape: box
+    position: [0, 0, 0]
+    size: [2.02, 0.94, 0.6]
+    color: "#f8fbff"
+    paint: basin
+    supports_clutter: rim

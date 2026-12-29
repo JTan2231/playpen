@@ -1,0 +1,46 @@
+name: bench
+parts:
+  - name: front_left_leg
+    shape: box
+    position: [-0.72, -0.14, 0]
+    size: [0.08, 0.08, 0.29]
+    color: "#875134"
+
+  - name: back_left_leg
+    shape: box
+    position: [-0.72, 0.14, 0]
+    size: [0.08, 0.08, 0.29]
+    color: "#875134"
+
+  - name: front_right_leg
+    shape: box
+    position: [0.72, -0.14, 0]
+    size: [0.08, 0.08, 0.29]
+    color: "#875134"
+
+  - name: back_right_leg
+    shape: box
+    position: [0.72, 0.14, 0]
+    size: [0.08, 0.08, 0.29]
+    color: "#875134"
+
+  - name: top
+    shape: box
+    position: [0, 0, 0.29]
+    size: [1.62, 0.46, 0.08]
+    color: "#d78746"
+    supports_clutter: top
+
+  - name: left_cushion
+    shape: box
+    position: [-0.4, 0, 0.37]
+    size: [0.78, 0.44, 0.12]
+    color: "#318588"
+    supports_clutter: top
+
+  - name: right_cushion
+    shape: box
+    position: [0.4, 0, 0.37]
+    size: [0.78, 0.44, 0.12]
+    color: "#318588"
+    supports_clutter: top

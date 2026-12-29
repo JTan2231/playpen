@@ -1,0 +1,34 @@
+name: bed
+parts:
+  - name: frame
+    shape: box
+    position: [0, 0, 0]
+    size: [1.98, 2.24, 0.32]
+    color: "#875134"
+
+  - name: headboard
+    shape: box
+    position: [0, 1.2, 0]
+    size: [2.06, 0.16, 1.04]
+    color: "#875134"
+
+  - name: mattress
+    shape: box
+    position: [0, 0, 0.32]
+    size: [1.96, 2.24, 0.24]
+    color: "#fff3db"
+    supports_clutter: top
+
+  - name: quilt
+    shape: box
+    position: [0, -0.37, 0.56]
+    size: [2, 1.5, 0.12]
+    color: "#5073a3"
+    supports_clutter: top
+
+  - name: fold
+    shape: box
+    position: [0, 0.26, 0.68]
+    size: [2, 0.24, 0.05]
+    color: "#69bcad"
+    supports_clutter: top

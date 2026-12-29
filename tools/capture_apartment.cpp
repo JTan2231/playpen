@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <stdexcept>
 
 namespace {
 
@@ -34,7 +35,7 @@ void downsample(const RgbFrame& image, std::uint8_t* out) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     const bool tour = argc > 2 && !std::strcmp(argv[2],"--tour");
     const int next = tour ? 3 : 2;
     unsigned trash = 0;
@@ -50,22 +51,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"Usage: %s output.rgb [--tour] [--trash 0-100]\n",argv[0]);
         return 1;
     }
-    std::ofstream file(argv[1], std::ios::binary);
-    if (!file) {
-        std::perror(argv[1]);
-        return 1;
-    }
-
     // Match --scenario apartment --tour. Capture every third quad camera
     // sample after takeoff and skip the network and reconstruction.
     auto apartment = *demo::findScenario("apartment");
     apartment.room->guided = false;
     apartment.room->cameraAngle = 40;
-    apartment.room->trash = {trash,trash,trash,trash};
+    if (argc == next+2) apartment.room->trash.all = trash;
     demo::Scene scene(demo::setupFor(&apartment, true));
+    std::ofstream file(argv[1], std::ios::binary);
+    if (!file) {
+        std::perror(argv[1]);
+        return 1;
+    }
     const auto& layout = scene.indoor;
-    std::printf("Trash %u covers %.4f of %.4f m² of usable flat surfaces (%.2f%%)\n",
-                trash,layout.trashArea,layout.flatArea,100*layout.trashArea/layout.flatArea);
+    std::printf("Scattered trash covers %.4f of %.4f m² of usable flat surfaces (%.2f%%)\n",
+                layout.trashArea,layout.flatArea,layout.flatArea ? 100*layout.trashArea/layout.flatArea : 0);
     constexpr int first = 2*robots::tickRate, stride = 3*robots::framePeriod;
     // The short benchmark stops at the bedroom. For mapping, keep recording
     // through the bathroom and the return to the living room before landing.
@@ -88,4 +88,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"Failed to write %s\n",argv[1]);
         return 1;
     }
+} catch (const std::runtime_error& error) {
+    std::fprintf(stderr,"capture-apartment: %s\n",error.what());
+    return 1;
 }

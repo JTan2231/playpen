@@ -4,6 +4,7 @@
 #include "../robots/camera.hpp"
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace demo {
@@ -27,9 +28,10 @@ constexpr double markRadius = 0.69;
 Map courseMap();
 constexpr std::uint32_t apartmentWood = 0xe6bb8b, apartmentRunner = 0x6ea9aa;
 struct ApartmentTrash {
-    unsigned livingRoom = 0, kitchen = 0, bedroom = 0, bathroom = 0; // 0–100 targets 0–90% coverage
+    // An explicit zero clears the scene's clutter. Unset levels use its defaults.
+    std::optional<unsigned> livingRoom, kitchen, bedroom, bathroom, all;
 };
 
-Map apartmentMap(ApartmentTrash trash = {});
+Map apartmentMap(ApartmentTrash trash = {}, const char* sceneFile = nullptr);
 
 } // namespace demo

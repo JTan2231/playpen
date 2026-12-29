@@ -14,7 +14,8 @@ using robots::ticksAt;
 struct Room {
     IndoorSource map{};
     double cameraAngle = 45; // Degrees down from body forward.
-    bool apartment = false; // Use the fixed floor plan instead of the generated map.
+    bool apartment = false;
+    const char* sceneFile = nullptr;
     robots::WifiSettings wifi{};
     bool guided = false;
     double minGain = robots::defaultMinGain;

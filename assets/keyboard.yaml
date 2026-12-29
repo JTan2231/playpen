@@ -1,0 +1,8 @@
+name: keyboard
+parts:
+  - name: keyboard
+    shape: box
+    position: [0, 0, 0]
+    size: [0.54, 0.2, 0.035]
+    color: "#253348"
+    paint: keyboard

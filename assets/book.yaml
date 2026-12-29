@@ -1,0 +1,13 @@
+name: book
+parts:
+  - name: cover
+    shape: box
+    position: [0, 0, 0]
+    size: [0.34, 0.24, 0.04]
+    color: "#253348"
+
+  - name: pages
+    shape: box
+    position: [0, 0, 0.04]
+    size: [0.32, 0.22, 0.03]
+    color: "#fff3db"

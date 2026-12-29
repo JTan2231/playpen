@@ -1,0 +1,20 @@
+name: piano
+parts:
+  - name: left_leg
+    shape: box
+    position: [-0.66, 0, 0]
+    size: [0.09, 0.44, 0.76]
+    color: "#253348"
+
+  - name: right_leg
+    shape: box
+    position: [0.66, 0, 0]
+    size: [0.09, 0.44, 0.76]
+    color: "#253348"
+
+  - name: keyboard
+    shape: box
+    position: [0, 0, 0.76]
+    size: [1.6, 0.5, 0.12]
+    color: "#253348"
+    paint: piano_keys

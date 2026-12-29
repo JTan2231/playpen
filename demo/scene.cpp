@@ -18,7 +18,9 @@ Scene::Scene(const Setup& setup, Map map)
         rover.emplace(setup.rover->build(appearance));
         world.bodies.push_back(rover->outputs.chassis(setup.rover->position));
     }
-    world.bodies.push_back(quad.outputs.chassis(setup.quad.position));
+    auto start = setup.quad.position;
+    if (!indoor.spaces.empty()) start += indoor.launchPad-roomPad;
+    world.bodies.push_back(quad.outputs.chassis(start));
     recordVisit();
     sampleSensors();
 }
