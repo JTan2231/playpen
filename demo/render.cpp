@@ -79,8 +79,13 @@ void drawRoom(Raster& r, const Scene& scene) {
         r.box({p.x,p.y,0.10}, {h.x+0.012,h.y+0.012,0.10}, 0x445b70);
         r.box({p.x,p.y,2*h.z-0.20}, {h.x+0.01,h.y+0.01,0.07}, 0x41556d);
     }
-    for (std::size_t i = indoor.firstBox; i < map.size(); ++i)
+    const auto& mesh = scene.appearance.obstacleMesh;
+    const auto end = mesh ? std::min(mesh->first,map.size()) : map.size();
+    for (std::size_t i = indoor.firstBox; i < end; ++i)
         paintedBox(i,scene.appearance.obstacleColors ? scene.appearance.obstacleColors(i)[2] : white);
+    if (mesh)
+        for (const auto& f : mesh->faces)
+            r.triangle(r.project(f.a),r.project(f.b),r.project(f.c),f.color);
 }
 
 // Paint and shade the static floor once by projecting samples back to Z=0.
