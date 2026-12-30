@@ -17,6 +17,7 @@ struct Settings {
     unsigned actuatorNoise = robots::defaultActuatorNoise;
     robots::WifiSettings wifi{};
     double minGain = robots::defaultMinGain;
+    double initialCharge = 1;
 };
 
 struct Scene {
@@ -29,7 +30,7 @@ struct Scene {
     robots::CameraAppearance appearance;
     robots::QuadRobot quad;
     robots::RoomNetwork network;
-    int ticks = 0;
+    int ticks = 0, powerLossTick = -1;
     std::size_t currentSpace = 0;
 
     enum class Start { landed, survey };
@@ -45,7 +46,10 @@ struct Scene {
         const auto& route = network.host().route();
         return route.descentTick() - route.returnStart;
     }
-    int endTick() const { return network.host().route().descentTick() + descentTicks; }
+    int endTick() const {
+        // Leave time for an unpowered quad to coast and fall under gravity.
+        return (powerLossTick >= 0 ? powerLossTick : network.host().route().descentTick()) + descentTicks;
+    }
     bool finished() const { return ticks >= endTick(); }
     bool blocked() const { return network.host().route().blocked; }
     std::size_t spacesVisited() const { return std::count(visited.begin(), visited.end(), true); }

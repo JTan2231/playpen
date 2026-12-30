@@ -64,6 +64,8 @@ class RoomNetwork {
 public:
     RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod = 1);
     void step(int tick, const Sample<ImuReading>& motionSample, const Sample<RgbFrame>& frame);
+    double radioWatts() const;
+    void disconnect() { latest.reset(); link.reset(); }
     const ScanNode& host() const { return receiver; }
     const std::optional<Sample<Motors>>& command() const { return latest; }
     const NetworkStats& stats() const { return counts; }

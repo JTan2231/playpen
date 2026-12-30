@@ -59,6 +59,7 @@ struct SurveyPhase {
 
 inline SurveyPhase surveyPhase(const Scene& scene) {
     using namespace robots;
+    if (!scene.quad.battery.powered()) return {"POWER LOSS",0};
     if (!scene.network.command()) return {"MOTORS OFF",0};
     if (scene.network.host().route().holding) return {"HOLD",1};
     if (scene.ticks < panoramaStart) return {"TAKEOFF",double(scene.ticks)/panoramaStart};
@@ -87,8 +88,13 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     text(image,68,21,"PLAYPEN",light,3);
     rect(0,560,width,80,0x0e1722);
     rect(0,560,width,1,rule);
+    const auto& battery = scene.quad.battery;
+    const bool powered = battery.powered();
+    const bool lowBattery = !powered || battery.charge() <= 0.2;
     if (scene.parked()) {
         text(image,236,24,"APARTMENT LAYOUT",light);
+        std::snprintf(number,sizeof number,"BATTERY %.1f%%",100*battery.charge());
+        text(image,506,24,number,lowBattery ? amber : light);
         text(image,738,24,"DRONE",muted);
         text(image,924,24,"LANDED",aqua);
         rect(28,62,966,1,rule);
@@ -136,7 +142,7 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     const auto noise = noiseLevels(scene.quad.sensors.config().noise,scene.quad.outputs.actuatorNoise());
     if (!noise.empty()) text(image,236,48,("NOISE  " + noise).c_str(),amber,1);
     const auto phase = surveyPhase(scene);
-    text(image,604,25,phase.label,muted);
+    text(image,604,25,phase.label,powered ? muted : amber);
     std::snprintf(number,sizeof number,"T %05.2f S",scene.time());
     text(image,864,25,number,light);
     rect(864,47,130,3,rule);
@@ -149,7 +155,6 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     }
     text(image,728,48,"SHIFT+R RESET DRONE",muted,1);
 
-    const auto& view = scene.quad.sensors.latest(camera).value;
     const auto& wifi = scene.settings.wifi;
     const auto scan = expanded ? overview : inset, plan = expanded ? inset : overview;
     auto title = [&](Panel panel, const char* label, const char* detail) {
@@ -200,10 +205,11 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     if (!scanCount) {
         const bool offline = !wifi.connected();
         const bool missing = !wifi.publishCamera || !wifi.publishImu;
-        const char* message = offline ? "HOST WIFI OFFLINE" : missing ? "NEEDS CAMERA AND IMU"
+        const char* message = !powered ? "DRONE UNPOWERED" : offline ? "HOST WIFI OFFLINE"
+                             : missing ? "NEEDS CAMERA AND IMU"
                              : "GATHERING VIEWS";
         const int left = scan.x+scan.w/2-6*int(std::strlen(message));
-        text(image,left,scan.y+scan.h/2-7,message,offline || missing ? amber : muted);
+        text(image,left,scan.y+scan.h/2-7,message,!powered || offline || missing ? amber : muted);
     }
 
     constexpr int x = inset.x, y = 300, w = inset.w, h = 192;
@@ -212,11 +218,12 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
                                 tickRate/scene.quad.sensors.config().cameraPeriod,scene.settings.cameraAngle);
     text(image,x+w-6*n,279,number,muted,1);
     rect(x-2,y-2,w+4,h+4,rule);
-    preview(image,view,x,y,w,h);
+    if (powered) preview(image,scene.quad.sensors.latest(camera).value,x,y,w,h);
+    else text(image,x+w/2-6*10,y+h/2-7,"CAMERA OFF",amber);
 
     const auto& network = scene.network.stats();
     text(image,x,508,"HOST WIFI",aqua);
-    if (wifi.connected()) text(image,x+148,508,"LOCAL TCP",muted);
+    if (powered && wifi.connected()) text(image,x+148,508,"LOCAL TCP",muted);
     else text(image,x+172,508,"OFFLINE",amber);
 
     auto count = [&](int offset, const char* label, int value, bool published) {
@@ -241,15 +248,19 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     text(image,564,541,number,aqua,1);
 
     rect(28,584,4,32,aqua);
-    text(image,46,593,"QUADCOPTER",aqua);
     auto reading = [&](int x, const char* label, const char* format, double value) {
         text(image,x,580,label,muted,1);
         std::snprintf(number,sizeof number,format,value);
         text(image,x,598,number,light);
     };
-    reading(226,"SPEED","%.2f M/S",sim::length(scene.drone().velocity));
-    reading(402,"CENTER Z","%.2f M",scene.drone().position.z);
-    reading(574,"TILT","%.1f DEG",scene.tiltDegrees());
+    reading(46,"SPEED","%.2f M/S",sim::length(scene.drone().velocity));
+    reading(166,"CENTER Z","%.2f M",scene.drone().position.z);
+    reading(266,"TILT","%.1f DEG",scene.tiltDegrees());
+    rect(388,584,4,32,lowBattery ? amber : aqua);
+    reading(406,"BATTERY","%.1f%%",100*battery.charge());
+    reading(498,"VOLTAGE","%.1f V",battery.voltage());
+    reading(590,"CURRENT","%.1f A",battery.current());
+    reading(682,"POWER",battery.watts() < 100 ? "%.1f W" : "%.0f W",battery.watts());
     double rpm = 0;
     for (int i = 0; i < 4; ++i) {
         const double w = scene.quad.outputs.speed[i];
@@ -258,7 +269,7 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
         rect(912+23*i,582,12,36,rule);
         rect(912+23*i,618-h,12,h,aqua);
     }
-    reading(758,"ROTORS","%.0f RPM",rpm);
+    reading(780,"ROTORS","%.0f RPM",rpm);
 }
 
 } // namespace demo

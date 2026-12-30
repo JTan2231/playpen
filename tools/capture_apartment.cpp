@@ -76,6 +76,7 @@ int main(int argc, char** argv) try {
     frames.reserve(capacity);
     while (scene.ticks < scene.network.host().route().descentTick()) {
         scene.step();
+        if (!scene.quad.battery.powered()) break;
         if (scene.ticks < first || (scene.ticks-first)%stride) continue;
         if (frames.size() == capacity) {
             for (int i = 1; i < capacity/2; ++i) frames[i] = frames[2*i];

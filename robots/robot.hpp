@@ -10,10 +10,11 @@ namespace robots {
 struct QuadRobot {
     Sensors sensors;
     Quadcopter outputs;
+    Battery battery;
     Motors motors{};
 
-    void sample(const sim::World& world, std::size_t body, int tick);
-    void apply(sim::World& world, std::size_t body);
+    bool sample(const sim::World& world, std::size_t body, int tick);
+    void apply(sim::World& world, std::size_t body, double radioWatts);
 };
 
 inline constexpr double defaultCameraAngle = 52; // See the floor through the end doorway.
@@ -24,6 +25,6 @@ inline SensorConfig quadSensors(double cameraAngle = defaultCameraAngle, SensorN
 }
 
 QuadRobot makeGuidedQuadcopter(SensorConfig config = quadSensors(), CameraAppearance appearance = {},
-                               unsigned actuatorNoise = defaultActuatorNoise);
+                               unsigned actuatorNoise = defaultActuatorNoise, double initialCharge = 1);
 
 } // namespace robots

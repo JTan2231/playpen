@@ -66,7 +66,8 @@ int writeImage(const Color* pixels) {
 
 SplatViewer viewer(const Scene& scene, bool points) {
     const auto& wifi = scene.settings.wifi;
-    const char* message = !wifi.connected() ? "HOST WIFI OFFLINE"
+    const char* message = !scene.quad.battery.powered() ? "DRONE POWER LOSS"
+                        : !wifi.connected() ? "HOST WIFI OFFLINE"
                         : !wifi.publishCamera || !wifi.publishImu ? "HOST NEEDS CAMERA AND IMU"
                         : "NO SURFACES RECONSTRUCTED";
     const auto& host = scene.network.host();
@@ -76,6 +77,7 @@ SplatViewer viewer(const Scene& scene, bool points) {
 int report(const Settings& settings) {
     Scene s(settings);
     const auto launchPosition = s.drone().position;
+    const auto& battery = s.quad.battery;
     double peak = 0, travel = 0;
     // Observer only. Distinguish a brief doorway crossing from flight with
     // the entire quad inside the space at survey height.
@@ -100,6 +102,7 @@ int report(const Settings& settings) {
     const auto model = host.splats();
     const auto& discovery = host.discovery();
     const auto halls = s.indoor.hallCount();
+    const bool powered = battery.powered();
     std::printf("Apartment survey: %zu rooms, %zu hallway%s, camera %g deg down\n",
                 s.indoor.spaces.size()-halls,halls,halls == 1 ? "" : "s",settings.cameraAngle);
     if (s.indoor.trashArea > 0) {
@@ -122,13 +125,20 @@ int report(const Settings& settings) {
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Apartment scan: %d RGB frames, %zu Gaussians\n",
                 travel,peak,sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
-                wifi.connected() ? "connected via TCP loopback" : "offline",
-                wifi.publishCamera ? "on" : "off",wifi.publishImu ? "on" : "off",
-                stats.camera,stats.imu,stats.commands ? "on" : "unavailable",stats.commands,
+                !powered ? "quad unpowered" : wifi.connected() ? "connected via TCP loopback" : "offline",
+                powered && wifi.publishCamera ? "on" : "off",powered && wifi.publishImu ? "on" : "off",
+                stats.camera,stats.imu,powered && stats.commands ? "on" : "unavailable",stats.commands,
                 discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
+    std::printf("Battery: %.2f%% to %.2f%%, %.2f V final, %.3f Wh delivered, peak %.1f W and %.2f A\n",
+                100*settings.initialCharge,100*battery.charge(),battery.voltage(),battery.usedWh(),
+                battery.peakWatts(),battery.peakCurrent());
     if (noise.enabled())
         std::printf("Sensor noise (1-100): %s\n",noiseLevels(noise).c_str());
     std::printf("Actuator noise (0-100): %u\n",s.quad.outputs.actuatorNoise());
+    if (s.powerLossTick >= 0) {
+        std::printf("Power loss at %.2f s. Motors, sensors and Wi-Fi shut down.\n",s.powerLossTick*Scene::dt);
+        return 0;
+    }
     if (!stats.commands) {
         std::puts(!wifi.connected() ? "Motors stayed off because the host was offline."
                                     : "Motors stayed off because the host needs both camera and IMU data.");
@@ -185,6 +195,10 @@ int snapshot(const Settings& settings, double time, bool onboard) {
     Scene scene(settings);
     const int target = std::lround(time*Scene::hz);
     while (scene.ticks < target && !scene.finished()) scene.step();
+    if (onboard && !scene.quad.battery.powered()) {
+        std::fprintf(stderr,"Camera unavailable after power loss at %.2f s.\n",scene.powerLossTick*Scene::dt);
+        return 1;
+    }
     if (scene.ticks != target) {
         std::fprintf(stderr,"Flight ended at %.2f s, before the requested time.\n",scene.time());
         return 1;
@@ -228,11 +242,15 @@ void terminal(const Color* pixels, const Scene& scene) {
     std::snprintf(buf,sizeof buf,"%5.2f s  Apartment  %s  Quad %.2f m  Camera %g deg down  Ctrl+C to exit",
                   scene.time(),surveyPhase(scene).label,scene.drone().position.z,scene.settings.cameraAngle);
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
+    out += "\033[K\r\n";
+    const auto& battery = scene.quad.battery;
     const auto noise = noiseLevels(scene.quad.sensors.config().noise,scene.quad.outputs.actuatorNoise());
-    if (!noise.empty()) {
-        out += "\r\n";
-        out.append("Noise " + noise,0,cols);
-    }
+    std::snprintf(buf,sizeof buf,"Battery %.1f%%  %.1f V  %.1f A  %.0f W",100*battery.charge(),
+                  battery.voltage(),battery.current(),battery.watts());
+    std::string status = buf;
+    if (!noise.empty()) status += "  Noise " + noise;
+    out.append(status,0,cols);
+    out += "\033[K";
     std::fputs(out.c_str(),stdout);
     std::fflush(stdout);
 }
@@ -375,14 +393,15 @@ bool options(Settings& settings, int& argc, char**& argv) {
                 std::fprintf(stderr,"Expected --publish camera,imu|camera|imu|none.\n");
                 return false;
             }
-        } else if (name == "--min-gain") {
+        } else if (name == "--min-gain" || name == "--battery") {
             char* end;
             const double percent = std::strtod(value,&end);
             if (end == value || *end || !(percent >= 0 && percent <= 100)) {
-                std::fprintf(stderr,"Expected --min-gain from 0 to 100 percent.\n");
+                std::fprintf(stderr,"Expected %s from 0 to 100 percent.\n",argv[1]);
                 return false;
             }
-            settings.minGain = percent/100;
+            if (name == "--battery") settings.initialCharge = percent/100;
+            else settings.minGain = percent/100;
         } else if (name == "--camera-angle") {
             char* end;
             const double angle = std::strtod(value,&end);
@@ -451,6 +470,7 @@ int main(int argc, char** argv) try {
               "  --bedroom-trash N                    Override the bedroom floor, bed and furniture.\n"
               "  --bathroom-trash N                   Override the bathroom floor and fixture rims.\n"
               "Drone and host options\n"
+              "  --battery PCT                        Initial battery charge, 0 to 100%% (default 100%%).\n"
               "  --camera-angle degrees               0 looks forward, 90 straight down (default %g).\n"
               "  --noisy                              Set camera, IMU and actuator noise to 50 unless overridden.\n"
               "  --imu-noise N                        Accelerometer and gyro jitter, 1 to 100 (default 5).\n"

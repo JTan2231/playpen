@@ -86,12 +86,21 @@ static_assert(std::is_trivially_copyable_v<MotorCommand> && sizeof(MotorCommand)
 } // namespace
 
 RoomNetwork::RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod)
-    : wifi(wifi), receiver(std::move(host)), imuPeriod(imuPeriod) {
-    if (wifi.connected()) link.emplace();
+    : wifi(wifi), receiver(std::move(host)), imuPeriod(imuPeriod) {}
+
+double RoomNetwork::radioWatts() const {
+    // Average the cost of streaming over each capture interval. A radio
+    // with no matching host still listens, unless explicitly disabled.
+    if (!wifi.quadNetwork) return 0;
+    constexpr double listen = 0.25, video = 1.5, motion = 0.15, commands = 0.10;
+    if (!link) return listen;
+    return listen + (wifi.publishCamera ? video : 0) + (wifi.publishImu ? motion : 0)
+           + (latest ? commands : 0);
 }
 
 void RoomNetwork::step(int tick, const Sample<ImuReading>& motionSample, const Sample<RgbFrame>& frame) {
-    if (!link || tick <= lastTick) return;
+    if (!wifi.connected() || tick <= lastTick) return;
+    if (!link) link.emplace();
     lastTick = tick;
     // A setpoint is valid only until the next scheduled IMU reading.
     if (latest && tick-latest->tick >= imuPeriod) latest.reset();

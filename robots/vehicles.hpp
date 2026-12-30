@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../physics/body.hpp"
+#include "power.hpp"
 #include <array>
 #include <random>
 
@@ -23,7 +24,7 @@ struct Quadcopter {
     static Body chassis(Vec3 start);
     static Vec3 mount(int i);
     static int spin(int i) { return i == 0 || i == 3 ? 1 : -1; }
-    void fly(Body& b, const Motors& targetSpeed, double dt);
+    void fly(Body& b, const Motors& targetSpeed, Battery& battery, double avionicsWatts, double dt);
 
 private:
     unsigned noise;

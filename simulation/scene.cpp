@@ -14,7 +14,7 @@ Scene::Scene(const Settings& settings, Start start)
 
 Scene::Scene(const Settings& settings, Map map, const SensorConfig& sensors)
     : settings(settings), indoor(std::move(map.indoor)), appearance(std::move(map.appearance)),
-      quad(makeGuidedQuadcopter(sensors, appearance, settings.actuatorNoise)),
+      quad(makeGuidedQuadcopter(sensors, appearance, settings.actuatorNoise, settings.initialCharge)),
       network(settings.wifi, ScanNode(sensors.lens, settings.minGain, sensors.cameraPeriod), sensors.imuPeriod),
       visited(indoor.spaces.size()) {
     world.obstacles = std::move(map.obstacles);
@@ -36,17 +36,21 @@ void Scene::resetDrone() {
 }
 
 void Scene::sampleSensors() {
-    quad.sample(world, 0, ticks);
+    if (!quad.sample(world, 0, ticks)) {
+        powerLossTick = ticks;
+        network.disconnect();
+        return;
+    }
     network.step(ticks, quad.sensors.latest(imu), quad.sensors.latest(camera));
     if (const auto& command = network.command()) quad.motors = command->value;
 }
 
 void Scene::step() {
     if (!launched) return;
-    quad.apply(world, 0);
+    quad.apply(world, 0, network.radioWatts());
     world.step(dt);
     ++ticks;
-    sampleSensors();
+    if (powerLossTick < 0) sampleSensors();
     recordVisit();
 }
 
