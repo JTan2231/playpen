@@ -102,6 +102,11 @@ Asset readAsset(const fs::path& directory, const std::string& name) {
 
 using RoomIds = std::map<std::string,std::size_t>;
 
+std::string displayName(std::string id) {
+    for (char& c : id) c = c == '_' ? ' ' : char(std::toupper(static_cast<unsigned char>(c)));
+    return id;
+}
+
 std::size_t roomIndex(const RoomIds& rooms, const std::string& id, Node source) {
     auto i = rooms.find(id);
     if (i == rooms.end()) source.fail("unknown room '" + id + "'");
@@ -195,10 +200,8 @@ std::vector<RoomPaint> floorPlan(Node scene, IndoorLayout& layout, ApartmentTras
         }
         const auto hall = node.find("hall");
         const bool corridor = hall ? hall.choice<bool>({{"true",true},{"false",false}}) : id == "hallway";
-        std::string label = id;
-        for (char& c : label) c = c == '_' ? ' ' : char(std::toupper(static_cast<unsigned char>(c)));
         rooms.emplace(id,paint.size());
-        layout.spaces.push_back({(lo+hi)/2,(hi-lo)/2,corridor,label});
+        layout.spaces.push_back({(lo+hi)/2,(hi-lo)/2,corridor,displayName(id)});
 
         RoomPaint room;
         const bool tiles = node["floor"].choice<bool>({{"tiles",true},{"wood_planks",false}});
@@ -262,6 +265,7 @@ Map apartmentMap(ApartmentTrash trash, const char* sceneFile) {
                 continue;
             }
             if (object.find("size")) object.fail("set box sizes in the asset's parts");
+            map.indoor.furniture.push_back({displayName(reference.text()),origin,map.obstacles.size(),asset.parts.size()});
             for (const auto& part : asset.parts) {
                 sim::Box box{origin+part.base,part.size/2};
                 box.center.z += box.half.z;

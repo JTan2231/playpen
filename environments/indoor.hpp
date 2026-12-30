@@ -29,11 +29,20 @@ struct Wall {
     int axis, sign; // Outward normal from the owning space.
 };
 
+// One configured object, including all of its consecutive obstacle boxes.
+struct Furniture {
+    std::string name;
+    sim::Vec3 origin;
+    std::size_t first, count;
+    int degrees = 0;
+};
+
 struct IndoorLayout {
     sim::Vec3 launchPad{-4.5,0,0};
     std::vector<Space> spaces;
     std::vector<Door> doors;
     std::vector<Wall> walls;
+    std::vector<Furniture> furniture;
     // Obstacles are one floor per space, then ceilings, walls and contents.
     std::size_t firstBox = 0;
     double flatArea = 0, trashArea = 0; // Usable and covered apartment surfaces, in m².

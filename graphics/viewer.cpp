@@ -1,5 +1,6 @@
 #include "viewer.hpp"
 #include "raster.hpp"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -224,6 +225,8 @@ void SplatViewer::inspect(Window& window, const volatile std::sig_atomic_t* quit
     ViewInput input;
     if (!window.present(frame())) return;
     while ((!quit || !*quit) && window.poll(input)) {
+        if (std::find(input.apartmentKeys.begin(),input.apartmentKeys.end(),ApartmentKey::deselect)
+            != input.apartmentKeys.end()) return;
         if (update(input)) {
             if (!window.present(frame())) return;
         } else {

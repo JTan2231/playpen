@@ -1,8 +1,27 @@
 #include "window.hpp"
+#include <algorithm>
 
-bool graphics::ViewInput::key(unsigned character) {
+namespace graphics {
+
+bool ViewInput::key(unsigned character, bool shift, bool control) {
     switch (character) {
-        case 27: case 'q': case 'Q': return false;
+        case 'q': case 'Q': return false;
+        case 27: apartmentKeys.push_back(ApartmentKey::deselect); break;
+        case '\t': apartmentKeys.push_back(ApartmentKey::next); break;
+        case 'l': case 'L': apartmentKeys.push_back(ApartmentKey::launch); break;
+        case left: orbitX -= step; apartmentKeys.push_back(ApartmentKey::left); break;
+        case right: orbitX += step; apartmentKeys.push_back(ApartmentKey::right); break;
+        case up: orbitY -= step; apartmentKeys.push_back(ApartmentKey::up); break;
+        case down: orbitY += step; apartmentKeys.push_back(ApartmentKey::down); break;
+        case 'r': case 'R':
+            if (shift) {
+                apartmentKeys.push_back(control ? ApartmentKey::resetApartment : ApartmentKey::resetDrone);
+            } else if (!control) {
+                apartmentKeys.push_back(ApartmentKey::rotate);
+                orbitX = orbitY = panX = panY = zoom = 0;
+                reset = true;
+            }
+            break;
         case 'a': case 'A': panX -= step; break;
         case 'd': case 'D': panX += step; break;
         case 'w': case 'W': panY -= step; break;
@@ -12,14 +31,40 @@ bool graphics::ViewInput::key(unsigned character) {
         case 'p': case 'P': togglePoints = !togglePoints; break;
         case '+': case '=': ++zoom; break;
         case '-': --zoom; break;
-        case 'r': case 'R': *this = {}; reset = true; break;
     }
     return true;
 }
 
+// Repeat held edits independently of OS repeat settings. A tap still produces
+// one step even when press and release both arrive in a single poll.
+bool Window::keyDown(ViewInput& input, unsigned code, unsigned character, bool shift, bool control) {
+    const bool r = character == 'r' || character == 'R';
+    if (r || (character >= ViewInput::left && character <= ViewInput::down)) {
+        for (const auto& key : held_) if (key.code == code) return true;
+        const unsigned repeat = r && (shift || control) ? 0 : character;
+        held_.push_back({code, repeat, std::chrono::steady_clock::now() + std::chrono::milliseconds(160)});
+    }
+    return input.key(character, shift, control);
+}
+
+void Window::keyUp(unsigned code) {
+    held_.erase(std::remove_if(held_.begin(), held_.end(),
+                [code](const HeldKey& key) { return key.code == code; }), held_.end());
+}
+
+void Window::repeatKeys(ViewInput& input) {
+    const auto now = std::chrono::steady_clock::now();
+    for (auto& key : held_) {
+        if (!key.repeat || now < key.next) continue;
+        input.key(key.repeat);
+        key.next = now + std::chrono::milliseconds(30);
+    }
+}
+
+} // namespace graphics
+
 #if defined(__linux__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -28,7 +73,6 @@ bool graphics::ViewInput::key(unsigned character) {
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include <vector>
 
 namespace graphics {
 namespace {
@@ -179,8 +223,8 @@ bool Window::initialize(int width, int height, const char* title) {
     close_ = atom(fd, "WM_DELETE_WINDOW");
     Word size = pack(width_, height_), titleLen = Word(std::strlen(title));
     Word hints[18]{(1 << 4) | (1 << 5), 0, 0, 0, 0, width_, height_, width_, height_};
-    // KeyPress, ButtonPress, ButtonRelease, ButtonMotion, Exposure, StructureNotify.
-    constexpr Word events = 1 | (1 << 2) | (1 << 3) | (1 << 13) | (1 << 15) | (1 << 17);
+    // Key and button presses/releases, ButtonMotion, Exposure, StructureNotify, FocusChange.
+    constexpr Word events = 15 | (1 << 13) | (1 << 15) | (1 << 17) | (1 << 21);
     return protocols_ && close_
         && request(fd, {1, window_, setup[screen], 0, size, pack(0, 1), 0, 1 << 11, events})
         && request(fd, {53 | (24 << 8), pixmap_, window_, size}) // CreatePixmap
@@ -192,7 +236,7 @@ bool Window::initialize(int width, int height, const char* title) {
 }
 
 bool Window::poll(ViewInput& input) {
-    constexpr Word keyPress = 2, buttonPress = 4, buttonRelease = 5, motion = 6;
+    constexpr Word keyPress = 2, keyRelease = 3, buttonPress = 4, buttonRelease = 5, motion = 6;
     input = {};
     if (socket_ < 0) return false;
     pollfd pending{socket_, POLLIN, 0};
@@ -202,19 +246,23 @@ bool Window::poll(ViewInput& input) {
         const Word type = event[0] & 127, detail = (event[0] >> 8) & 255;
         if (type == 0 || type == 17
             || (type == 33 && event[2] == protocols_ && event[3] == close_)) return false;
+        if (type == 10) held_.clear(); // FocusOut
         if (type == 12) input.redraw = true; // Expose
         if (type == keyPress) {
-            constexpr int step = ViewInput::step;
-            switch (keys_[detail]) {
-                case 0xff1b: return false; // Escape
-                case 0xff51: input.orbitX -= step; break; // Left
-                case 0xff52: input.orbitY -= step; break; // Up
-                case 0xff53: input.orbitX += step; break; // Right
-                case 0xff54: input.orbitY += step; break; // Down
-                case 0xffab: ++input.zoom; break; // Keypad +
-                case 0xffad: --input.zoom; break; // Keypad -
-                default: if (!input.key(keys_[detail])) return false;
+            Word key = keys_[detail];
+            switch (key) {
+                case 0xff09: key = '\t'; break;
+                case 0xff1b: key = 27; break;
+                case 0xffab: key = '+'; break; // Keypad +
+                case 0xffad: key = '-'; break; // Keypad -
             }
+            if (!keyDown(input, detail, key, event[7] & 1, event[7] & 4)) return false;
+        } else if (type == keyRelease) {
+            // Core X11 auto-repeat sends a release and press with the same timestamp.
+            Word next[2];
+            if (recv(socket_, next, sizeof next, MSG_PEEK | MSG_DONTWAIT) == sizeof next
+                && (next[0] & 0xffff) == (keyPress | (detail << 8)) && next[1] == event[1]) continue;
+            keyUp(detail);
         } else if (type == buttonPress && (detail == 4 || detail == 5)) {
             input.zoom += detail == 4 ? 1 : -1;
         } else if (type == motion || ((type == buttonPress || type == buttonRelease) && detail <= 3)) {
@@ -233,6 +281,7 @@ bool Window::poll(ViewInput& input) {
             mouseY_ = y;
         }
     }
+    repeatKeys(input);
     input.redraw = input.redraw || input.reset || input.orbitX || input.orbitY
                    || input.panX || input.panY || input.zoom;
     return true;

@@ -6,9 +6,11 @@ namespace simulation {
 using namespace robots;
 using namespace environments;
 
-Scene::Scene(const Settings& settings)
+Scene::Scene(const Settings& settings, Start start)
     : Scene(settings, apartmentMap(settings.trash, settings.sceneFile),
-            quadSensors(settings.cameraAngle, settings.noise)) {}
+            quadSensors(settings.cameraAngle, settings.noise)) {
+    if (start == Start::survey) launch();
+}
 
 Scene::Scene(const Settings& settings, Map map, const SensorConfig& sensors)
     : settings(settings), indoor(std::move(map.indoor)), appearance(std::move(map.appearance)),
@@ -18,7 +20,19 @@ Scene::Scene(const Settings& settings, Map map, const SensorConfig& sensors)
     world.obstacles = std::move(map.obstacles);
     world.bodies.push_back(quad.outputs.chassis(indoor.launchPad + localStart));
     recordVisit();
+}
+
+void Scene::launch() {
+    if (launched) return;
+    // Capture tick zero only after edits on the pad are complete.
     sampleSensors();
+    launched = true;
+}
+
+void Scene::resetDrone() {
+    // Keep the current apartment, including the exact scattered clutter.
+    Map map{std::move(world.obstacles),std::move(appearance),std::move(indoor)};
+    *this = Scene(settings,std::move(map),quad.sensors.config());
 }
 
 void Scene::sampleSensors() {
@@ -28,6 +42,7 @@ void Scene::sampleSensors() {
 }
 
 void Scene::step() {
+    if (!launched) return;
     quad.apply(world, 0);
     world.step(dt);
     ++ticks;

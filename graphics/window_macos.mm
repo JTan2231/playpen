@@ -81,22 +81,26 @@ bool Window::poll(ViewInput& input) {
     @autoreleasepool {
         while (NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast
                                       inMode:NSDefaultRunLoopMode dequeue:YES]) {
-            if (event.type == NSEventTypeKeyDown) {
+            if (event.type == NSEventTypeKeyUp) {
+                keyUp(event.keyCode);
+                [NSApp sendEvent:event];
+            } else if (event.type == NSEventTypeKeyDown) {
                 NSString* chars = event.charactersIgnoringModifiers;
                 if (!chars.length) continue;
-                const auto key = [chars characterAtIndex:0];
+                unsigned key = [chars characterAtIndex:0];
                 if (event.modifierFlags & NSEventModifierFlagCommand) {
                     if (key == 'q' || key == 'w') return false;
                     [NSApp sendEvent:event];
                     continue;
                 }
                 switch (key) {
-                    case NSLeftArrowFunctionKey:  input.orbitX -= ViewInput::step; break;
-                    case NSRightArrowFunctionKey: input.orbitX += ViewInput::step; break;
-                    case NSUpArrowFunctionKey:    input.orbitY -= ViewInput::step; break;
-                    case NSDownArrowFunctionKey:  input.orbitY += ViewInput::step; break;
-                    default: if (!input.key(key)) return false;
+                    case NSLeftArrowFunctionKey:  key = ViewInput::left; break;
+                    case NSRightArrowFunctionKey: key = ViewInput::right; break;
+                    case NSUpArrowFunctionKey:    key = ViewInput::up; break;
+                    case NSDownArrowFunctionKey:  key = ViewInput::down; break;
                 }
+                if (!keyDown(input, event.keyCode, key, event.modifierFlags & NSEventModifierFlagShift,
+                             event.modifierFlags & NSEventModifierFlagControl)) return false;
             } else if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown
                        || event.type == NSEventTypeOtherMouseDown) {
                 mac_->mouseX = int(event.locationInWindow.x);
@@ -122,6 +126,8 @@ bool Window::poll(ViewInput& input) {
             }
         }
         [NSApp updateWindows];
+        if (!mac_->window.isKeyWindow) held_.clear();
+        repeatKeys(input);
         return !mac_->view->closed;
     }
 }

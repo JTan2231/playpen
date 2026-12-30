@@ -1,3 +1,4 @@
+#include "editor.hpp"
 #include "hud.hpp"
 #include "render.hpp"
 #include "../graphics/viewer.hpp"
@@ -249,29 +250,59 @@ int play(const Settings& settings, bool useTerminal, bool once) {
     }
     std::signal(SIGINT, [](int) { quit = 1; });
     std::signal(SIGTERM, [](int) { quit = 1; });
-    Scene scene(settings);
+    Scene scene(settings,once || useTerminal ? Scene::Start::survey : Scene::Start::landed);
     Renderer renderer(scene);
+    LayoutEditor editor(scene);
+    std::optional<SplatViewer> scan;
+    bool redraw = true;
     const int fps = useTerminal ? 24 : 60;
     if (useTerminal) std::fputs("\033[?1049h\033[?25l",stdout);
     auto deadline = Clock::now();
     while (!quit) {
         ViewInput input;
         if (!useTerminal && !window.poll(input)) break;
-        if (input.swapViews) renderer.swapViews();
-        if (input.toggleMap) renderer.toggleMap();
-        if (input.togglePoints) renderer.togglePoints();
-        const Color* pixels = renderer.frame(scene);
-        if (useTerminal) terminal(pixels,scene);
-        else if (!window.present(pixels)) break;
-        for (int i = 0; i < Scene::hz/fps && !scene.finished(); ++i) scene.step();
-        if (scene.finished()) {
-            if (!useTerminal) {
-                viewer(scene,renderer.points()).inspect(window,&quit);
-                break;
+        bool changed = false;
+        for (auto key : input.apartmentKeys) {
+            using Key = ApartmentKey;
+            if (key == Key::resetDrone || key == Key::resetApartment ||
+                (scan && (key == Key::launch || key == Key::next))) {
+                scan.reset();
+                scene.resetDrone();
+                renderer.resetView();
             }
-            if (once) break;
-            scene = Scene(settings);
-            renderer = Renderer(scene);
+            if (scan) continue; // Arrows and R control the completed scan.
+            if (key == Key::launch) {
+                if (scene.parked()) editor.selected.reset();
+                scene.launch();
+            } else if (editor.edit(scene,key)) changed = true;
+        }
+        if (changed) renderer.refreshFurniture(scene);
+
+        if (scan) {
+            if (scan->update(input) && !window.present(scan->frame())) break;
+        } else if (!scene.parked() || redraw || input.redraw || !input.apartmentKeys.empty()) {
+            if (!scene.parked()) {
+                if (input.swapViews) renderer.swapViews();
+                if (input.toggleMap) renderer.toggleMap();
+                if (input.togglePoints) renderer.togglePoints();
+                if (editor.selected && !input.apartmentKeys.empty()) renderer.showPlan();
+            }
+            const Color* pixels = renderer.frame(scene,editor.selected);
+            if (useTerminal) terminal(pixels,scene);
+            else if (!window.present(pixels)) break;
+            redraw = false;
+            for (int i = 0; i < Scene::hz/fps && !scene.parked() && !scene.finished(); ++i) scene.step();
+            if (scene.finished()) {
+                if (useTerminal) {
+                    if (once) break;
+                    scene = Scene(settings);
+                    renderer = Renderer(scene);
+                } else {
+                    editor.selected.reset();
+                    scan.emplace(viewer(scene,renderer.points()));
+                    if (!window.present(scan->frame())) break;
+                }
+            }
         }
         deadline += std::chrono::nanoseconds(1000000000/fps);
         std::this_thread::sleep_until(deadline);
@@ -435,11 +466,15 @@ int main(int argc, char** argv) try {
               "                                       Accepts 0 to 100%%.\n"
               "                                       Default %g%% visits all reachable candidates.\n"
               "--headless reports the survey results. Supply a run count to time complete flights instead.\n"
+              "The default window starts on the pad. Press L to launch a survey with the current layout.\n"
+              "Tab selects the next item. Use arrows to move it, hold R to rotate in 1 degree steps,\n"
+              "and press Escape to deselect. Shift+R returns the drone to the pad and ends the run.\n"
+              "Ctrl+Shift+R also restores the original layout. Edits last until the window closes.\n"
               "Press G to swap the live Gaussian preview with the floor plan.\n"
               "Press M to switch between the floor plan and the host's occupancy grid.\n"
               "Press P in the live preview or after landing to toggle opaque, one-pixel Gaussian centers.\n"
               "After landing, the full viewer opens. --splat writes it as PPM. Use --splat --points for centers.\n"
-              "Quit with Q or Escape, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
+              "Quit with Q, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
               defaultCameraAngle,SurveySearch::groupSize,100*defaultMinGain);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {

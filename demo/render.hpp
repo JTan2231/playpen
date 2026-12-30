@@ -2,6 +2,7 @@
 
 #include "../graphics/raster.hpp"
 #include "../simulation/scene.hpp"
+#include <optional>
 
 namespace demo {
 
@@ -11,7 +12,10 @@ using simulation::Scene;
 class Renderer {
 public:
     explicit Renderer(const Scene& scene);
-    const Color* frame(const Scene& scene);
+    void refreshFurniture(const Scene& scene);
+    const Color* frame(const Scene& scene, std::optional<std::size_t> selected = {});
+    void showPlan() { expanded = showGrid = false; }
+    void resetView() { showPlan(); scanPixels.clear(); }
     void swapViews() { expanded = !expanded; }
     void toggleMap() { showGrid = !showGrid; }
     void togglePoints() { showPoints = !showPoints; scanPixels.clear(); }
@@ -19,7 +23,7 @@ public:
 
 private:
     graphics::Raster raster;
-    std::vector<graphics::Sample> saved;
+    std::vector<graphics::Sample> room, saved;
     std::vector<Color> background, pixels;
 
     bool expanded = false, showGrid = false, showPoints = false;

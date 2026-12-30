@@ -5,6 +5,7 @@
 #include "../simulation/scene.hpp"
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace demo {
@@ -72,7 +73,7 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
 }
 
 inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount,
-                      bool showGrid, bool showPoints) {
+                      bool showGrid, bool showPoints, std::optional<std::size_t> selected) {
     using namespace robots;
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, rule = 0x304053;
     constexpr Color aqua = 0x36edd9, amber = 0xff994a;
@@ -84,6 +85,49 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     rect(38,20,6,22,light);
     rect(48,24,6,18,aqua);
     text(image,68,21,"PLAYPEN",light,3);
+    rect(0,560,width,80,0x0e1722);
+    rect(0,560,width,1,rule);
+    if (scene.parked()) {
+        text(image,236,24,"APARTMENT LAYOUT",light);
+        text(image,738,24,"DRONE",muted);
+        text(image,924,24,"LANDED",aqua);
+        rect(28,62,966,1,rule);
+
+        constexpr int x = inset.x, w = inset.w;
+        const auto& items = scene.indoor.furniture;
+        text(image,x,96,"FURNITURE",aqua);
+        if (selected) {
+            const auto& item = items[*selected];
+            std::snprintf(number,sizeof number,"%zu / %zu",*selected+1,items.size());
+            text(image,x+w-12*int(std::strlen(number)),96,number,muted);
+            text(image,x,142,item.name.c_str(),amber,item.name.size() > 14 ? 2 : 3);
+            std::snprintf(number,sizeof number,"X %.2f M   Y %.2f M",item.origin.x,item.origin.y);
+            text(image,x,191,number,light);
+            std::snprintf(number,sizeof number,"ROTATION  %d DEG",item.degrees);
+            text(image,x,225,number,light);
+        } else {
+            std::snprintf(number,sizeof number,"%zu ITEMS",items.size());
+            text(image,x,142,number,light,3);
+            text(image,x,191,"NO SELECTION",muted);
+        }
+        rect(x,276,w,1,rule);
+        auto hint = [&](int left, int top, const char* key, const char* label) {
+            const int size = 12*int(std::strlen(key))+14;
+            rect(left,top-7,size,28,rule);
+            text(image,left+8,top,key,aqua);
+            text(image,left+size+12,top,label,light);
+        };
+        hint(x,315,"TAB",selected ? "NEXT ITEM" : "SELECT ITEM");
+        hint(x,371,"ARROWS","MOVE");
+        hint(x,427,"R","ROTATE 1 DEG");
+        hint(x,483,"ESC","DESELECT");
+        hint(28,593,"L","LAUNCH");
+        hint(202,593,"SHIFT+R","RESET DRONE");
+        hint(514,593,"CTRL+SHIFT+R","RESET LAYOUT");
+        hint(910,593,"Q","QUIT");
+        return;
+    }
+
     std::snprintf(number,sizeof number,"%d HZ",Scene::hz);
     text(image,748,25,number,muted);
     rect(840,21,1,21,rule);
@@ -98,8 +142,12 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     rect(864,47,130,3,rule);
     rect(864,47,int(130*std::clamp(phase.progress,0.0,1.0)),3,aqua);
 
-    rect(0,560,width,80,0x0e1722);
-    rect(0,560,width,1,rule);
+    if (selected) {
+        const auto& item = scene.indoor.furniture[*selected];
+        std::snprintf(number,sizeof number,"%.20s  %d DEG",item.name.c_str(),item.degrees);
+        text(image,530,48,number,amber,1);
+    }
+    text(image,728,48,"SHIFT+R RESET DRONE",muted,1);
 
     const auto& view = scene.quad.sensors.latest(camera).value;
     const auto& wifi = scene.settings.wifi;

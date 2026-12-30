@@ -32,7 +32,11 @@ struct Scene {
     int ticks = 0;
     std::size_t currentSpace = 0;
 
-    explicit Scene(const Settings& settings = {});
+    enum class Start { landed, survey };
+    explicit Scene(const Settings& settings = {}, Start start = Start::survey);
+    bool parked() const { return !launched; }
+    void launch();
+    void resetDrone();
     double time() const { return ticks * dt; }
     int passes() const { return network.host().route().passes; }
     bool returning() const { return network.host().route().returnStart >= 0; }
@@ -54,6 +58,7 @@ struct Scene {
 
 private:
     Scene(const Settings& settings, environments::Map map, const robots::SensorConfig& sensors);
+    bool launched = false;
     std::vector<bool> visited;
     void sampleSensors();
     void recordVisit();

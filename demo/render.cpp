@@ -53,16 +53,48 @@ bool hidesFloor(const IndoorLayout& indoor, const Wall& side, const Box& wall) {
     return false;
 }
 
+void paintedBox(Raster& r, const Scene& scene, std::size_t i, Color base) {
+    const auto& b = scene.world.obstacles[i];
+    r.box(b.center,b.half,[&](int axis, Vec3 p) {
+        return scene.appearance.obstacleTexture(i,axis,p,b.half,base);
+    },b.orientation);
+}
+
+// Only visit the projected footprint plus its penumbra. Work in the box's
+// local axes so the footprint rotates while the light stays fixed.
+void floorShadow(Raster& r, const Box& box) {
+    const auto h = box.half;
+    const auto right = box.orientation.inverseRotate({ca,sa,0});
+    const auto down = box.orientation.inverseRotate({sa,-ca,0});
+    const auto offset = box.orientation.inverseRotate({0.44*h.z,0.3*h.z,0});
+    const auto p = r.project({box.center.x,box.center.y,0});
+    const double scale = 2*r.scale;
+    const double dx = h.x + 2*std::abs(offset.x) + 1./6;
+    const double dy = h.y + 2*std::abs(offset.y) + 1./6;
+    const double rx = scale*(std::abs(right.x)*dx + std::abs(right.y)*dy);
+    const double ry = scale*se*(std::abs(down.x)*dx + std::abs(down.y)*dy);
+    const int left = std::max(0,int(p.x-rx)), end = std::min(pitch,int(p.x+rx)+1);
+    const int top = std::max(0,int(p.y-ry)), bottom = std::min(2*height,int(p.y+ry)+1);
+    for (int y = top; y < bottom; ++y) {
+        // Match the depth written by ground(), skipping walls and other surfaces.
+        const float floorDepth = float((y-r.originY)/(scale*se)*ce);
+        const auto row = down*((y-p.y)/(scale*se));
+        for (int x = left; x < end; ++x) {
+            auto& s = r.samples[y*pitch+x];
+            if (s.depth != floorDepth) continue;
+            const Vec3 q = row + right*((x-p.x)/scale);
+            const double d = std::max(std::abs(q.x)-h.x,std::abs(q.y)-h.y);
+            const double cast = std::max(std::abs(q.x-offset.x)-h.x-std::abs(offset.x),
+                                         std::abs(q.y-offset.y)-h.y-std::abs(offset.y));
+            s.rgb = mix(s.rgb,0x243348,0.25*std::clamp(0.5-cast*9,0.0,1.0)
+                                      + 0.32*std::max(0.0,1-d*6));
+        }
+    }
+}
+
 void drawRoom(Raster& r, const Scene& scene) {
     const auto& indoor = scene.indoor;
     const auto& map = scene.world.obstacles;
-    const auto& texture = scene.appearance.obstacleTexture;
-    auto paintedBox = [&](std::size_t i, Color base) {
-        const Box& b = map[i];
-        r.box(b.center,b.half,[&](int axis, Vec3 p) {
-            return texture(i,axis,p,b.half,base);
-        },b.orientation);
-    };
     // Cut away ceilings and lintels. Keep the silhouette of each divider
     // and leave the floor visible through the openings between spaces.
     for (const auto& side : indoor.walls) {
@@ -74,30 +106,24 @@ void drawRoom(Raster& r, const Scene& scene) {
         if (cut) {
             p.z = h.z = near ? 0.10 : 0.26;
             r.box(p,h,0x546f88);
-        } else paintedBox(side.obstacle,0x859eb3);
+        } else paintedBox(r,scene,side.obstacle,0x859eb3);
         r.box(p + Vec3{0,0,h.z}, {h.x+0.01,h.y+0.01,0.018}, 0xcddae4);
         if (cut) continue;
         r.box({p.x,p.y,0.10}, {h.x+0.012,h.y+0.012,0.10}, 0x445b70);
         r.box({p.x,p.y,2*h.z-0.20}, {h.x+0.01,h.y+0.01,0.07}, 0x41556d);
     }
-    const auto& mesh = scene.appearance.obstacleMesh;
-    const auto end = mesh ? std::min(mesh->first,map.size()) : map.size();
-    for (std::size_t i = indoor.firstBox; i < end; ++i) paintedBox(i,white);
-    if (mesh)
+    if (const auto& mesh = scene.appearance.obstacleMesh) {
+        for (auto i = mesh->first; i < map.size(); ++i) floorShadow(r,map[i]);
         for (const auto& f : mesh->faces)
             r.triangle(r.project(f.a),r.project(f.b),r.project(f.c),f.color);
+    }
 }
 
-// Paint and shade the static floor once by projecting samples back to Z=0.
+// Paint the static floor once by projecting samples back to Z=0.
 void ground(Raster& r, const Scene& scene) {
     const auto& map = scene.world.obstacles;
     const auto& indoor = scene.indoor;
     const std::size_t floors = indoor.spaces.size();
-    // Compute the shadow footprints once, including tilted pieces of litter.
-    struct Shadow { Vec3 center, half; };
-    std::vector<Shadow> shadows;
-    for (std::size_t i = indoor.firstBox; i < map.size(); ++i)
-        shadows.push_back({map[i].center,map[i].bounds()});
     for (int y = 0; y < height*2; ++y) {
         const double v = (y-r.originY)/(2*r.scale*se);
         for (int x = 0; x < pitch; ++x) {
@@ -124,16 +150,6 @@ void ground(Raster& r, const Scene& scene) {
             if (floor == floors) continue;
             const auto& slab = map[floor];
             c = scene.appearance.obstacleTexture(floor,2,p-slab.center,slab.half,apartmentWood);
-            for (const auto& box : shadows) {
-                const Vec3 q = p - box.center;
-                const double d = std::max(std::abs(q.x) - box.half.x, std::abs(q.y) - box.half.y);
-                if (d > 0.65) continue;
-                const double h = box.half.z;
-                const double cast = std::max(std::abs(q.x - 0.44*h) - box.half.x - 0.44*h,
-                                             std::abs(q.y - 0.3*h) - box.half.y - 0.3*h);
-                c = mix(c,0x243348, (0.25 * std::clamp(0.5-cast*9, 0.0, 1.0))
-                          + 0.32 * std::max(0.0, 1-d*6));
-            }
             r.samples[y*pitch + x] = {c, float(v*ce)};
         }
     }
@@ -211,6 +227,35 @@ void drawGrid(Color* image, const robots::ScanNode& host, Panel panel) {
     }
 }
 
+void brackets(Color* image, int left, int top, int right, int bottom, Color ink) {
+    for (int sx : {-1,1}) for (int sy : {-1,1}) {
+        for (int j = -1; j <= 6; ++j) for (int i = -1; i <= 6; ++i) {
+            if (i > 1 && j > 1) continue;
+            const int x = (sx < 0 ? left : right) - sx*i;
+            const int y = (sy < 0 ? top : bottom) - sy*j;
+            if (x < 0 || x >= width || y < 0 || y >= height) continue;
+            const bool line = (i == 0 && j >= 0 && j < 6) || (j == 0 && i >= 0 && i < 6);
+            image[y*width+x] = line ? ink : 0x142637;
+        }
+    }
+}
+
+// Include even obscured parts so a small or overlapping item stays identifiable.
+void highlightFurniture(Color* image, const Raster& r, const Scene& scene, const Furniture& item) {
+    Vec3 lo = r.project(scene.world.obstacles[item.first].center), hi = lo;
+    for (auto i = item.first; i < item.first+item.count; ++i) {
+        const auto& b = scene.world.obstacles[i];
+        for (int x : {-1,1}) for (int y : {-1,1}) for (int z : {-1,1}) {
+            const auto p = r.project(b.center + b.orientation.rotate({x*b.half.x,y*b.half.y,z*b.half.z}));
+            lo.x = std::min(lo.x,p.x);
+            lo.y = std::min(lo.y,p.y);
+            hi.x = std::max(hi.x,p.x);
+            hi.y = std::max(hi.y,p.y);
+        }
+    }
+    brackets(image,int(lo.x/2)-6,int(lo.y/2)-6,int(hi.x/2)+6,int(hi.y/2)+6,0xffb341);
+}
+
 // On large floor plans the quad can be just a few pixels across.
 void highlightDrone(Color* image, const Raster& r, const Body& drone, Panel panel) {
     const Vec3 p = r.project(drone.position);
@@ -219,13 +264,7 @@ void highlightDrone(Color* image, const Raster& r, const Body& drone, Panel pane
     const int y = panel.y + std::lround((p.y/2-overview.y)*ratio);
     const int radius = std::max(9,int(0.54*r.scale*ratio)+2);
     if (x <= radius || x >= width-radius-1 || y <= radius || y >= height-radius-1) return;
-    for (int sx : {-1,1}) for (int sy : {-1,1}) {
-        for (int j = -1; j <= 6; ++j) for (int i = -1; i <= 6; ++i) {
-            if (i > 1 && j > 1) continue;
-            const bool line = (i == 0 && j >= 0 && j < 6) || (j == 0 && i >= 0 && i < 6);
-            image[(y+sy*(radius-j))*width + x+sx*(radius-i)] = line ? 0x36edd9 : 0x142637;
-        }
-    }
+    brackets(image,x-radius,y-radius,x+radius,y+radius,0x36edd9);
 
     // Project the nose onto the floor plan so a turn in place is visible
     // even when the plan is in the small inset.
@@ -275,6 +314,17 @@ void shadow(Raster& r, Vec3 p) {
 Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*height) {
     fitIndoor(raster,scene.indoor);
     ground(raster,scene);
+    room.swap(raster.samples);
+    refreshFurniture(scene);
+}
+
+void Renderer::refreshFurniture(const Scene& scene) {
+    raster.samples = room;
+    const auto& map = scene.world.obstacles;
+    const auto& mesh = scene.appearance.obstacleMesh;
+    const auto end = mesh ? std::min(mesh->first,map.size()) : map.size();
+    for (auto i = scene.indoor.firstBox; i < end; ++i) floorShadow(raster,map[i]);
+    for (auto i = scene.indoor.firstBox; i < end; ++i) paintedBox(raster,scene,i,white);
     raster.resolve(background.data(), 0, 0, width, height);
 }
 
@@ -306,9 +356,8 @@ void Renderer::indoorViews(const Scene& scene) {
         std::copy_n(scanPixels.data()+y*panel.w,panel.w,pixels.data()+(panel.y+y)*width+panel.x);
 }
 
-// The scenery never moves. Save and restore just the raster patch
-// containing the drone and its shadow.
-const Color* Renderer::frame(const Scene& scene) {
+// Between edits, save and restore just the patch containing the drone and its shadow.
+const Color* Renderer::frame(const Scene& scene, std::optional<std::size_t> selected) {
     const auto& drone = scene.drone();
     const auto p = drone.position;
     const Vec3 hi = raster.project(p), lo = raster.project({p.x,p.y,0});
@@ -332,11 +381,12 @@ const Color* Renderer::frame(const Scene& scene) {
         src += n;
     });
 
-    indoorViews(scene);
+    if (selected) highlightFurniture(pixels.data(),raster,scene,scene.indoor.furniture[*selected]);
+    if (!scene.parked()) indoorViews(scene);
     const auto plan = expanded ? inset : overview;
     if (showGrid) drawGrid(pixels.data(),scene.network.host(),plan);
     else highlightDrone(pixels.data(),raster,drone,plan);
-    telemetry(pixels.data(),scene,expanded,scanCount,showGrid,showPoints);
+    telemetry(pixels.data(),scene,expanded,scanCount,showGrid,showPoints,selected);
     return pixels.data();
 }
 
