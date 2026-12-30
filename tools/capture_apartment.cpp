@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -54,7 +55,6 @@ int main(int argc, char** argv) try {
         return 1;
     }
     simulation::Settings settings;
-    settings.cameraAngle = 40; // Match the camera calibration used by map-slamformer.
     if (argc == next+2) settings.trash.all = trash;
     simulation::Scene scene(settings);
     std::ofstream file(argv[1], std::ios::binary);
@@ -87,11 +87,12 @@ int main(int argc, char** argv) try {
         if (!full && frames.size() == 48) break;
     }
 
-    // 32-byte header followed by tight top-left RGB8 frames. Frame n was
-    // captured at (first + n*stride) / tickRate seconds.
-    file.write("RGB8v1\0",8);
+    // RGB8v2 appends the camera's downward tilt in millidegrees to the
+    // original 32-byte header. Frame n was captured at (first + n*stride) / tickRate.
+    file.write("RGB8v2\0",8);
     const int count = static_cast<int>(frames.size());
-    for (std::uint32_t v : {width, height, count, robots::tickRate, first, stride})
+    const int tilt = int(std::lround(settings.cameraAngle * 1000));
+    for (std::uint32_t v : {width, height, count, robots::tickRate, first, stride, tilt})
         for (int b = 0; b < 32; b += 8) file.put(static_cast<char>(v >> b));
     for (const auto& frame : frames)
         file.write(reinterpret_cast<const char*>(frame.data()),frame.size());

@@ -87,10 +87,10 @@ double distanceSquared(Feature a, Feature b) {
 
 bool FeatureTracker::follow(const Pyramid& from, const Pyramid& to, sim::Quat rotation,
                             Feature& point) {
-    constexpr double f = w*0.5, cx = (w-1)*0.5, cy = (h-1)*0.5;
     const auto ray = rotation.rotate(Camera::ray(point.x,point.y));
     if (ray.x <= 0) return false;
-    double x = cx-f*ray.y/ray.x, y = cy-f*ray.z/ray.x;
+    double x = Camera::centerX-Camera::focal*ray.y/ray.x;
+    double y = Camera::centerY-Camera::focal*ray.z/ray.x;
     for (int level = int(from.size())-1; level >= 0; --level) {
         const int scale = 1<<level;
         // The center of a downsampled pixel is halfway between its inputs.

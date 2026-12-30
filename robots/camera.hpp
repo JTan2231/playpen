@@ -1,6 +1,7 @@
 #pragma once
 
 #include "streams.hpp"
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -49,9 +50,15 @@ struct Camera : CameraAppearance {
     Camera(CameraMount mount = {}, CameraAppearance appearance = {})
         : CameraAppearance(std::move(appearance)), mount(mount) {}
 
-    // Ray in camera axes, 90 degree horizontal FOV. Integer coordinates are pixel centers.
+    // TimerCamera U082 pinhole model. The specified 60 degrees spans the
+    // diagonal of the 4:3 image. Integer coordinates are pixel centers.
+    static constexpr double diagonalFov = 60*sim::pi/180;
+    inline static const double focal = 0.5*std::hypot(RgbFrame::width,RgbFrame::height)
+                                      / std::tan(diagonalFov/2);
+    static constexpr double centerX = (RgbFrame::width-1)*0.5, centerY = (RgbFrame::height-1)*0.5;
+
     static sim::Vec3 ray(double x, double y) {
-        return {RgbFrame::width*0.5, (RgbFrame::width-1)*0.5-x, (RgbFrame::height-1)*0.5-y};
+        return {focal,centerX-x,centerY-y};
     }
     RgbFrame operator()(const SensorInput& input) const;
 };

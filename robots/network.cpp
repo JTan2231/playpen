@@ -10,7 +10,7 @@ namespace robots {
 ScanNode::ScanNode(CameraMount lens, double minGain, int cameraPeriod)
     : scan(lens,localStart), lens(lens), cameraPeriod(cameraPeriod), search(minGain) {}
 
-std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
+std::optional<Sample<RateSetpoint>> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
     const int tick = packet.motion->tick;
     if (packet.image && packet.image->tick != tick) return std::nullopt;
@@ -30,8 +30,7 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
         navigation.view(origin,rotation,image->value);
         currentScore = history.score(origin,rotation);
     }
-    // Wait for both streams before starting control. Between exposures
-    // each fresh IMU reading still needs a new stabilizing command.
+    // Wait for both streams before starting control.
     if (!scan.frames()) return std::nullopt;
 
     const auto position = navigation.track(state.position);
@@ -49,12 +48,13 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
             next = search.nextView({*position,survey.to.yaw},lens,navigation,history);
         survey.nextLeg(tick,position,next,navigation,cameraPeriod);
     }
-    // Ease map corrections into the reference over 250 ms. Stabilization
-    // uses the local visual-inertial estimate at the current IMU tick.
+    // Ease map corrections into the reference over 250 ms at the IMU rate.
     const double blend = 1-std::exp(-dt/0.25);
     const auto& map = scan.alignment();
     controlFrame.offset += blend*(map.offset-controlFrame.offset);
     controlFrame.yaw += blend*(map.yaw-controlFrame.yaw);
+    if (tick-lastCommand < commandPeriod) return std::nullopt;
+    lastCommand = tick;
     auto target = survey.target(tick);
     if (target) {
         const auto q = controlFrame.rotation();
@@ -63,7 +63,7 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
         target->acceleration = q.inverseRotate(target->acceleration);
         target->yaw -= controlFrame.yaw;
     }
-    return Sample<Motors>{tick,stabilize(scan.odometry(),packet.motion->value,target)};
+    return Sample<RateSetpoint>{tick,guide(scan.odometry(),target)};
 }
 
 namespace {
@@ -76,23 +76,23 @@ struct Capture {
     std::int32_t tick;
     std::uint32_t streams;
 };
-struct MotorCommand {
+struct FlightCommand {
     std::int64_t tick;
-    Motors speeds;
+    RateSetpoint setpoint;
 };
 static_assert(std::is_trivially_copyable_v<ImuReading> && sizeof(ImuReading) == 6*sizeof(double));
-static_assert(std::is_trivially_copyable_v<MotorCommand> && sizeof(MotorCommand) == 8 + 4*sizeof(double));
+static_assert(std::is_trivially_copyable_v<FlightCommand> && sizeof(FlightCommand) == 8 + 4*sizeof(double));
 
 } // namespace
 
-RoomNetwork::RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod)
-    : wifi(wifi), receiver(std::move(host)), imuPeriod(imuPeriod) {}
+RoomNetwork::RoomNetwork(WifiSettings wifi, ScanNode host)
+    : wifi(wifi), receiver(std::move(host)) {}
 
 double RoomNetwork::radioWatts() const {
     // Average the cost of streaming over each capture interval. A radio
     // with no matching host still listens, unless explicitly disabled.
     if (!wifi.quadNetwork) return 0;
-    constexpr double listen = 0.25, video = 1.5, motion = 0.15, commands = 0.10;
+    constexpr double listen = 0.20, video = 0.25, motion = 0.03, commands = 0.01;
     if (!link) return listen;
     return listen + (wifi.publishCamera ? video : 0) + (wifi.publishImu ? motion : 0)
            + (latest ? commands : 0);
@@ -102,8 +102,8 @@ void RoomNetwork::step(int tick, const Sample<ImuReading>& motionSample, const S
     if (!wifi.connected() || tick <= lastTick) return;
     if (!link) link.emplace();
     lastTick = tick;
-    // A setpoint is valid only until the next scheduled IMU reading.
-    if (latest && tick-latest->tick >= imuPeriod) latest.reset();
+    // Hold between host updates, but don't keep flying on a stale command.
+    if (latest && tick-latest->tick >= ticksAt(100)) latest.reset();
 
     Capture capture{tick, 0};
     if (wifi.publishImu && motionSample.tick == tick) capture.streams |= motion;
@@ -133,11 +133,11 @@ void RoomNetwork::step(int tick, const Sample<ImuReading>& motionSample, const S
     counts.lastGain = receiver.progress().relativeGain();
 }
 
-void RoomNetwork::reply(const Sample<Motors>& command) {
-    const MotorCommand message{command.tick,command.value};
-    MotorCommand received;
+void RoomNetwork::reply(const Sample<RateSetpoint>& command) {
+    const FlightCommand message{command.tick,command.value};
+    FlightCommand received;
     link->reply(&message, &received, sizeof message);
-    latest = Sample<Motors>{int(received.tick),received.speeds};
+    latest = Sample<RateSetpoint>{int(received.tick),received.setpoint};
     ++counts.commands;
 }
 

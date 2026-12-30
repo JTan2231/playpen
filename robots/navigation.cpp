@@ -13,7 +13,8 @@ constexpr int margin = Navigation::margin;
 constexpr int lookahead = 2*margin; // One footprint beyond the cleared edge.
 // The grid spans 96 metres in each direction from launch.
 constexpr double reach = 96;
-constexpr int floorLookahead = 3*lookahead;
+// At survey height the 15 degree camera first sees floor about 3 m ahead.
+constexpr int floorLookahead = int(4.0/cell);
 constexpr int radius = int(reach/cell)+2*margin+floorLookahead+2;
 constexpr int width = 2*radius+1, center = radius*width+radius;
 
@@ -171,9 +172,8 @@ void Navigation::view(Vec3 origin, sim::Quat rotation, const RgbFrame& image) {
     if (materials.empty() || !inside(origin) || std::abs(origin.z-surveyAltitude) > clearance) return;
     // At the limits of the field of view, either the near or the far
     // floor is missing. Permit one missing neighbor in the ray mask.
-    const double forwardZ = rotation.rotate({1,0,0}).z;
-    const bool down = forwardZ < -0.95;
-    const bool horizon = forwardZ > -0.6;
+    const bool down = rotation.rotate({1,0,0}).z < -0.95;
+    const bool horizon = rotation.rotate(Camera::ray(Camera::centerX,0)).z > 0;
     std::vector<int> touched;
     for (int y = 2; y < image.height; y += 6) {
         for (int x = 2; x < image.width; x += 6) {
@@ -187,7 +187,7 @@ void Navigation::view(Vec3 origin, sim::Quat rotation, const RgbFrame& image) {
             const bool floor = 6*mat.floor > 5*mat.samples;
             const double z = floor ? 0.05 : std::max(mat.highest,down ? 0.95 : 1.15);
             const auto d = rotation.rotate(Camera::ray(x,y));
-            if (d.z > -0.1*image.width || z > origin.z-clearance) continue;
+            if (d.z > -0.2*Camera::focal || z > origin.z-clearance) continue;
             const Vec3 hit = origin - ((origin.z-z)/d.z)*d;
             if (!inside(hit) || (!floor && length(hit-origin) > 2.0)) continue;
             const int i = index(hit);

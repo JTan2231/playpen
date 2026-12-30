@@ -31,9 +31,9 @@ Vec3 poseColumn(const Prediction& frame, int col) {
 }
 
 std::vector<Gaussian> cloud(const Recording& stream, const std::vector<Prediction>& frames) {
-    // Model camera axes are right, down, forward. Undo the camera's 40 degree
+    // Model camera axes are right, down, forward. Undo the recorded camera
     // downward mount and average the predicted up vectors to level the map.
-    constexpr double tilt = 40*sim::pi/180;
+    const double tilt = stream.cameraAngle*sim::pi/180;
     Vec3 up;
     for (const auto& f : frames)
         up -= std::cos(tilt)*poseColumn(f,1) + std::sin(tilt)*poseColumn(f,2);

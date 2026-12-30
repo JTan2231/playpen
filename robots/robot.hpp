@@ -1,23 +1,23 @@
 #pragma once
 
+#include "control.hpp"
 #include "sensors.hpp"
-#include "vehicles.hpp"
+#include <optional>
 
 namespace robots {
 
-// Only the sensors and physical outputs see the world. The host receives
-// timestamped observations and sends motor commands over the network.
+// Only the sensors and physical outputs see the world. The Matrix uses
+// local gyro samples to track the latest setpoint between Wi-Fi replies.
 struct QuadRobot {
     Sensors sensors;
     Quadcopter outputs;
     Battery battery;
-    Motors motors{};
 
     bool sample(const sim::World& world, std::size_t body, int tick);
-    void apply(sim::World& world, std::size_t body, double radioWatts);
+    void apply(sim::World& world, std::size_t body, double radioWatts,
+               const std::optional<Sample<RateSetpoint>>& command);
 };
 
-inline constexpr double defaultCameraAngle = 52; // See the floor through the end doorway.
 inline constexpr unsigned defaultActuatorNoise = 5;
 
 inline SensorConfig quadSensors(double cameraAngle = defaultCameraAngle, SensorNoise noise = {}) {

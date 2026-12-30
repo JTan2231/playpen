@@ -81,7 +81,7 @@ int report(const Settings& settings) {
     double peak = 0, travel = 0;
     // Observer only. Distinguish a brief doorway crossing from flight with
     // the entire quad inside the space at survey height.
-    constexpr double inset = 0.6;
+    constexpr double inset = environments::wallThickness + Quadcopter::radius;
     std::vector<int> interiorTicks(s.indoor.spaces.size());
     while (!s.finished()) {
         const auto previous = s.drone().position;
@@ -121,7 +121,7 @@ int report(const Settings& settings) {
     std::printf("Quadcopter: %.2f m traveled, peak center Z %.2f m, final distance from launch %.3f m\n"
                 "Wi-Fi: quad network %u, host network %u, %s, camera %s, IMU %s\n"
                 "Host received: %d RGB frames, %d IMU samples\n"
-                "Host control: %s, %d motor commands received by quad\n"
+                "Host control: %s, %d rate setpoints received by quad\n"
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
                 "Apartment scan: %d RGB frames, %zu Gaussians\n",
                 travel,peak,sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
@@ -222,7 +222,7 @@ void terminal(const Color* pixels, const Scene& scene) {
         rows = size.ws_row;
     }
 #endif
-    cols = std::clamp(std::min(cols,4*(rows-2)),4,200);
+    cols = std::clamp(std::min(cols,4*(rows-3)),4,200);
     rows = cols/4;
     std::string out = "\033[H";
     char buf[128];
@@ -245,12 +245,32 @@ void terminal(const Color* pixels, const Scene& scene) {
     out += "\033[K\r\n";
     const auto& battery = scene.quad.battery;
     const auto noise = noiseLevels(scene.quad.sensors.config().noise,scene.quad.outputs.actuatorNoise());
-    std::snprintf(buf,sizeof buf,"Battery %.1f%%  %.1f V  %.1f A  %.0f W",100*battery.charge(),
-                  battery.voltage(),battery.current(),battery.watts());
+    std::snprintf(buf,sizeof buf,"Battery %.1f%%  %.2f V  %.1f A",100*battery.charge(),
+                  battery.voltage(),battery.current());
     std::string status = buf;
     if (!noise.empty()) status += "  Noise " + noise;
     out.append(status,0,cols);
-    out += "\033[K";
+    out += "\033[K\r\n\033[K";
+
+    const int scale = powerScale(scene);
+    const int prefix = std::snprintf(buf,sizeof buf,"Power %6.1f W  %6.3f Wh used  %d s  0 - %4d W  ",
+                                     battery.watts(),battery.usedWh(),Scene::powerSeconds,scale);
+    out.append(buf,std::min(cols,prefix));
+    // Preserve peaks when several samples share a terminal column.
+    constexpr const char* levels[] = {"·","▁","▂","▃","▄","▅","▆","▇","█"};
+    const int bars = std::min(cols-prefix,Scene::powerSamples);
+    const int missing = Scene::powerSamples - int(scene.recentWatts.size());
+    const auto first = scene.recentWatts.begin();
+    for (int i = 0; i < bars; ++i) {
+        const int begin = std::max(0,i*Scene::powerSamples/bars - missing);
+        const int end = (i+1)*Scene::powerSamples/bars - missing;
+        if (end <= 0) {
+            out += ' ';
+            continue;
+        }
+        const double peak = *std::max_element(first+begin,first+end);
+        out += levels[int(std::ceil(8*peak/scale))];
+    }
     std::fputs(out.c_str(),stdout);
     std::fflush(stdout);
 }

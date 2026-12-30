@@ -161,28 +161,51 @@ void ground(Raster& r, const Scene& scene) {
     drawRoom(r,scene);
 }
 
-void drawDrone(Raster& r, const Body& b, const Quadcopter& model) {
-    const Quat q = b.orientation;
-    for (int sign : {-1,1}) {
-        r.box(b.position,{0.35,0.033,0.024},rubber, q * Quat::axisAngle({0,0,1},sign*pi/4));
-        r.box(b.localToWorld({0,sign*0.12,-0.077}), {0.15,0.018,0.018}, rubber, q);
+// Open guard around the propeller, visible from inside and outside.
+void propGuard(Raster& r, Vec3 hub, Quat q) {
+    const Vec3 half = q.rotate({0,0,0.0025});
+    const Vec3 height = r.project(hub+half)-r.project(hub-half);
+    Vec3 a = r.project(hub-half + q.rotate({Quadcopter::guardRadius,0,0}));
+    for (int i = 1; i <= 16; ++i) {
+        const double angle = i*2*pi/16;
+        const Vec3 radial = q.rotate({std::cos(angle),std::sin(angle),0});
+        const Vec3 b = r.project(hub-half + Quadcopter::guardRadius*radial);
+        r.quad(a,b,b+height,a+height,shade(rubber,radial));
+        a = b;
     }
-    r.box(b.position,{0.188,0.113,0.061},steel,q);
-    r.box(b.localToWorld({0,0,0.063}),{0.16,0.098,0.034},teal,q);
-    r.box(b.localToWorld({0.176,0,0.032}),{0.03,0.075,0.045},rubber,q);
-    r.box(b.localToWorld({0.201,0,0.033}),{0.01,0.036,0.018},white,q);
-    r.box(b.localToWorld({0.067,0,0.10}),{0.025,0.098,0.005},white,q);
+}
+
+void drawDrone(Raster& r, const Body& b, const robots::QuadRobot& quad) {
+    const auto& model = quad.outputs;
+    const Quat q = b.orientation;
+    const Vec3 up = q.rotate({0,0,1});
+    for (int sign : {-1,1})
+        r.box(b.position-0.009*up,{Quadcopter::wheelbase/2,0.0015,0.005},rubber,
+              q * Quat::axisAngle({0,0,1},sign*pi/4));
+    r.box(b.position-(Quadcopter::halfHeight-0.003)*up,{0.027,0.005,0.003},0xcce240,q);
+    r.box(b.position-0.004*up,{0.013,0.013,0.002},rubber,q*Quat::axisAngle({0,0,1},pi/4));
+
+    // The lens is offset on the 45 x 20 mm board. Follow the sensor's actual pose.
+    const auto& lens = quad.sensors.config().lens;
+    const Vec3 origin = b.localToWorld(lens.offset);
+    const Quat camera = q*lens.rotation;
+    r.box(b.localToWorld({0.003,0,0}),{0.004,0.010,0.003},steel,q);
+    r.box(origin+camera.rotate({-0.005,0.010,0}),{0.001,0.0225,0.010},rubber,camera);
+    r.cylinder(origin+camera.rotate({-0.002,0,0}),0.004,0.002,steel,
+               camera*Quat::axisAngle({0,1,0},pi/2));
+
     for (int i = 0; i < 4; ++i) {
         const Vec3 hub = b.localToWorld(Quadcopter::mount(i));
-        const Vec3 up = q.rotate({0,0,1});
-        const Quat rot = q * Quat::axisAngle({0,0,1}, model.angle[i]);
-        r.cylinder(hub - 0.043*up,0.055,0.042,steel,q);
+        propGuard(r,hub,q);
+        r.cylinder(hub-0.007*up,0.005,0.006,steel,q);
         if (model.speed[i] > 30)
-            r.cylinder(hub,Quadcopter::propRadius,0,rubber,q,0.25);
-        r.box(hub + 0.009*up,{Quadcopter::propRadius,0.022,0.006},rubber,rot);
-        for (double x : {-0.16,0.16})
-            r.box(hub + rot.rotate({x,0,0.012}),{0.018,0.022,0.004},teal,rot);
-        r.cylinder(hub+0.019*up,0.033,0.018,i < 2 ? white : teal,q);
+            r.cylinder(hub,Quadcopter::propRadius,0,white,q,0.25);
+        for (int blade = 0; blade < 3; ++blade) {
+            const Quat rot = q*Quat::axisAngle({0,0,1},model.angle[i]+blade*2*pi/3);
+            constexpr double half = Quadcopter::propRadius/2;
+            r.box(hub+rot.rotate({half,0,0}),{half,0.0025,0.0005},white,rot);
+        }
+        r.cylinder(hub,0.002,0.0015,teal,q);
     }
 }
 
@@ -262,7 +285,7 @@ void highlightDrone(Color* image, const Raster& r, const Body& drone, Panel pane
     const double ratio = double(panel.w)/overview.w;
     const int x = panel.x + std::lround((p.x/2-overview.x)*ratio);
     const int y = panel.y + std::lround((p.y/2-overview.y)*ratio);
-    const int radius = std::max(9,int(0.54*r.scale*ratio)+2);
+    const int radius = std::max(9,int(Quadcopter::radius*r.scale*ratio)+2);
     if (x <= radius || x >= width-radius-1 || y <= radius || y >= height-radius-1) return;
     brackets(image,x-radius,y-radius,x+radius,y+radius,0x36edd9);
 
@@ -297,15 +320,15 @@ void shadow(Raster& r, Vec3 p) {
             const double across = (x-screen.x)/(2*r.scale) - 0.11*h;
             const double along = (y-screen.y)/(2*r.scale) - ce*h;
             const double d2 = across*across + along*along;
-            const double opacity = (0.26-1.20*d2)/(0.57+0.40*h);
+            const double opacity = 0.45*(1-d2/(Quadcopter::radius*Quadcopter::radius))/(1+0.70*h);
             if (opacity > 0) s.rgb = mix(s.rgb,0x0b1825,opacity);
         }
     }
     if (p.z > 0.36) {
         for (double z = 0.04; z < p.z-0.09; z += 0.13)
             r.cylinder({p.x,p.y,z},0.015,0.025,0x037570,{},1,8);
-        r.cylinder({p.x,p.y,0.012},0.085,0,0x037570);
-        r.cylinder({p.x,p.y,0.014},0.048,0,teal);
+        r.cylinder({p.x,p.y,0.012},Quadcopter::radius,0,0x037570);
+        r.cylinder({p.x,p.y,0.014},Quadcopter::radius*0.55,0,teal);
     }
 }
 
@@ -373,7 +396,7 @@ const Color* Renderer::frame(const Scene& scene, std::optional<std::size_t> sele
     saved.clear();
     rows([&](Sample* row, int n) { saved.insert(saved.end(),row,row+n); });
     shadow(raster,p);
-    drawDrone(raster,drone,scene.quad.outputs);
+    drawDrone(raster,drone,scene.quad);
     raster.resolve(pixels.data(),left,top,right,bottom);
     auto src = saved.begin();
     rows([&](Sample* row, int n) {

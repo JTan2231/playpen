@@ -8,10 +8,13 @@
 namespace robots {
 
 // Flight references use the host's estimated coordinates.
-// An empty target stops the motors.
 struct Target { Vec3 position, velocity, acceleration; double yaw, yawRate; };
-Motors stabilize(const Estimate& state, const ImuReading& reading,
-                 const std::optional<Target>& target);
+
+// The host requests body rates (rad/s) and total thrust (N). Only the
+// onboard rate controller sees individual motor speeds. Zero thrust is off.
+struct RateSetpoint { Vec3 rate; double thrust; };
+RateSetpoint guide(const Estimate& state, const std::optional<Target>& target);
+Motors stabilize(const ImuReading& reading, const RateSetpoint& setpoint);
 
 // Survey coordinates are relative to the drone's launch point.
 constexpr Vec3 localStart{0, 0, Quadcopter::halfHeight};

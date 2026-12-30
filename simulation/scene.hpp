@@ -5,6 +5,7 @@
 #include "../robots/robot.hpp"
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <vector>
 
 namespace simulation {
@@ -23,6 +24,7 @@ struct Settings {
 struct Scene {
     static constexpr int hz = robots::tickRate, descentTicks = 4*hz;
     static constexpr double dt = 1.0 / hz;
+    static constexpr int powerHz = 16, powerSeconds = 10, powerSamples = powerHz * powerSeconds;
 
     Settings settings;
     sim::World world;
@@ -32,6 +34,7 @@ struct Scene {
     robots::RoomNetwork network;
     int ticks = 0, powerLossTick = -1;
     std::size_t currentSpace = 0;
+    std::deque<double> recentWatts;
 
     enum class Start { landed, survey };
     explicit Scene(const Settings& settings = {}, Start start = Start::survey);
@@ -63,6 +66,7 @@ struct Scene {
 private:
     Scene(const Settings& settings, environments::Map map, const robots::SensorConfig& sensors);
     bool launched = false;
+    double previousWh = 0;
     std::vector<bool> visited;
     void sampleSensors();
     void recordVisit();

@@ -3,6 +3,7 @@
 #include "camera.hpp"
 #include "splat.hpp"
 #include "survey.hpp"
+#include "vehicles.hpp"
 #include <unordered_map>
 #include <vector>
 
@@ -14,7 +15,8 @@ class Navigation {
 public:
     static constexpr double resolution = 0.125;
     static constexpr double minimumTravel = 2*resolution;
-    static constexpr int margin = 5; // 0.625 m for rotor reach and tracking error.
+    // Round the guard sweep plus 10 cm for tracking error up to full cells.
+    static constexpr int margin = 1 + int((Quadcopter::radius + 0.10)/resolution);
     enum class Occupancy { unknown, blocked, margin, clear, flown };
     Occupancy occupancy(sim::Vec3 point) const;
     // Returns the current cell center at survey height, if in the flight band.

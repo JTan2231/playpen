@@ -4,18 +4,19 @@
 namespace robots {
 
 bool QuadRobot::sample(const sim::World& world, std::size_t body, int tick) {
-    motors = {}; // Idle until the network supplies a valid setpoint for this tick.
     if (!battery.powered()) return false;
     sensors.sample({world, body, tick, 1.0/tickRate});
     return true;
 }
 
-void QuadRobot::apply(sim::World& world, std::size_t body, double radioWatts) {
-    // Average rail loads in watts. Both sensors keep sampling locally
-    // even when their streams are unpublished or the host is offline.
-    constexpr double controller = 1.5, camera = 1.0, imu = 0.03, monitor = 0.05, leds = 0.05;
+void QuadRobot::apply(sim::World& world, std::size_t body, double radioWatts,
+                      const std::optional<Sample<RateSetpoint>>& command) {
+    const Motors motors = command ? stabilize(sensors.latest(imu).value,command->value) : Motors{};
+    // Estimated rail loads in watts. Matrix includes the IMU and ELRS
+    // receiver. The ESP32 camera keeps sampling even with Wi-Fi off.
+    constexpr double matrix = 0.45, timerCamera = 0.35;
     constexpr double regulatorEfficiency = 0.9;
-    const double watts = (controller + camera + imu + monitor + leds + radioWatts) / regulatorEfficiency;
+    const double watts = (matrix + timerCamera + radioWatts) / regulatorEfficiency;
     outputs.fly(world.bodies.at(body),motors,battery,watts,1.0/tickRate);
 }
 

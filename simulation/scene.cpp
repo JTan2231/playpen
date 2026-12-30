@@ -15,7 +15,7 @@ Scene::Scene(const Settings& settings, Start start)
 Scene::Scene(const Settings& settings, Map map, const SensorConfig& sensors)
     : settings(settings), indoor(std::move(map.indoor)), appearance(std::move(map.appearance)),
       quad(makeGuidedQuadcopter(sensors, appearance, settings.actuatorNoise, settings.initialCharge)),
-      network(settings.wifi, ScanNode(sensors.lens, settings.minGain, sensors.cameraPeriod), sensors.imuPeriod),
+      network(settings.wifi, ScanNode(sensors.lens, settings.minGain, sensors.cameraPeriod)),
       visited(indoor.spaces.size()) {
     world.obstacles = std::move(map.obstacles);
     world.bodies.push_back(quad.outputs.chassis(indoor.launchPad + localStart));
@@ -42,14 +42,21 @@ void Scene::sampleSensors() {
         return;
     }
     network.step(ticks, quad.sensors.latest(imu), quad.sensors.latest(camera));
-    if (const auto& command = network.command()) quad.motors = command->value;
 }
 
 void Scene::step() {
     if (!launched) return;
-    quad.apply(world, 0, network.radioWatts());
+    quad.apply(world, 0, network.radioWatts(), network.command());
     world.step(dt);
     ++ticks;
+    // Derive mean watts from delivered Wh, including any partial tick at depletion.
+    static_assert(hz % powerHz == 0);
+    if (ticks % (hz / powerHz) == 0) {
+        const double wh = quad.battery.usedWh();
+        recentWatts.push_back((wh - previousWh) * 3600 * powerHz);
+        previousWh = wh;
+        if (recentWatts.size() > powerSamples) recentWatts.pop_front();
+    }
     if (powerLossTick < 0) sampleSensors();
     recordVisit();
 }

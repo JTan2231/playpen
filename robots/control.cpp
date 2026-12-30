@@ -103,34 +103,43 @@ std::optional<Target> SurveyRoute::target(int tick) const {
         constexpr double start = double(panoramaEnd)/tickRate, shutdown = start + 2.8;
         const double t = double(tick-descentTick()+panoramaEnd)/tickRate;
         if (t >= shutdown) return std::nullopt;
-        return transit(t, {start,hover,2*pi}, {shutdown,{0,0,0.085},2*pi});
+        return transit(t, {start,hover,2*pi}, {shutdown,localStart,2*pi});
     }
 
     return transit(double(tick-departure)/tickRate, {0,from.position,from.yaw},
                    {double(boundary-departure)/tickRate,to.position,to.yaw});
 }
 
-Motors stabilize(const Estimate& state, const ImuReading& reading,
-                 const std::optional<Target>& target) {
+RateSetpoint guide(const Estimate& state, const std::optional<Target>& target) {
     if (!target) return {};
     const auto& aim = *target;
     const Vec3 demand = aim.acceleration + 4.0*(aim.position - state.position)
                         + 3.1*(aim.velocity - state.velocity) - Estimate::gravity;
 
-    // Tilt the thrust axis to control horizontal acceleration. Differential
-    // thrust controls roll/pitch and counter-rotating pairs control yaw.
+    // Tilt the thrust axis to control horizontal acceleration. Project
+    // onto the current thrust axis until the vehicle catches up.
     const Quat q = state.orientation;
     const Vec3 local = q.inverseRotate(demand);
-    const Vec3 rate = reading.angularRate;
     const Vec3 front = q.rotate({1,0,0});
     const double headingError = std::remainder(aim.yaw - std::atan2(front.y, front.x), 2*pi);
-    Vec3 moment = 6.5*cross({0,0,1}, normalized(local)) - 1.06*rate;
-    moment.z = 0.45*headingError + 0.35*(aim.yawRate - rate.z);
-    const double collective = local.z * Quadcopter::mass;
+    Vec3 rate = 9.0*cross({0,0,1}, normalized(local));
+    rate.z = aim.yawRate + 2.5*headingError;
+    return {rate,std::max(0.0,local.z * Quadcopter::mass)};
+}
+
+Motors stabilize(const ImuReading& reading, const RateSetpoint& setpoint) {
+    if (setpoint.thrust <= 0) return {};
+    // Match the box inertia used by Body. Allow a slower yaw response
+    // because changing rotor speeds also twists the frame.
+    constexpr double w = Quadcopter::halfWidth, h = Quadcopter::halfHeight;
+    constexpr double tiltGain = Quadcopter::mass/3 * (w*w+h*h) / 0.032;
+    constexpr double yawGain = Quadcopter::mass/3 * (2*w*w) / 0.090;
+    const Vec3 moment = product({tiltGain,tiltGain,yawGain},setpoint.rate-reading.angularRate);
+    // Differential thrust controls roll/pitch and counter-rotating pairs control yaw.
     Motors command;
     for (int j = 0; j < 4; ++j) {
         const Vec3 m = Quadcopter::mount(j);
-        const double lift = 0.25*(collective + moment.x/m.y - moment.y/m.x
+        const double lift = 0.25*(setpoint.thrust + moment.x/m.y - moment.y/m.x
                             - Quadcopter::spin(j)*moment.z/Quadcopter::reactionArm);
         command[j] = std::min(Quadcopter::maxSpeed,
                               std::sqrt(std::max(0.0, lift) / Quadcopter::thrustCoeff));

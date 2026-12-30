@@ -116,7 +116,8 @@ std::optional<Viewpoint> SurveySearch::nextView(Viewpoint start, const CameraMou
             const auto yaw = std::atan2(direction.y,direction.x);
             // A long approach can end with the camera still facing
             // sideways. Look into the opening before marking it visited.
-            if (std::abs(std::remainder(yaw-start.yaw,2*pi)) > pi/6)
+            const double halfView = std::atan(RgbFrame::width*0.5/Camera::focal);
+            if (std::abs(std::remainder(yaw-start.yaw,2*pi)) > halfView)
                 return Viewpoint{start.position,yaw};
             if (const auto next = throughOpening(map,start.position,direction)) {
                 // Continue this investigation. Refresh the list and count

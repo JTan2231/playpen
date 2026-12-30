@@ -11,19 +11,20 @@ Quadcopter::Quadcopter(unsigned actuatorNoise, unsigned seed) : noise(actuatorNo
 }
 
 Body Quadcopter::chassis(Vec3 start) {
-    return Body(mass, {0.39, 0.39, halfHeight}, start);
+    return Body(mass, {halfWidth, halfWidth, halfHeight}, start);
 }
 
 Vec3 Quadcopter::mount(int i) {
-    return {i < 2 ? arm : -arm, i % 2 ? -arm : arm, 0.06};
+    return {i < 2 ? arm : -arm, i % 2 ? -arm : arm, -0.002};
 }
 
 namespace {
 
-// Averaged brushless motor and ESC, in SI units. Kt = Ke. The inertia
-// includes the propeller. Bearing and winding losses apply before the ESC.
-constexpr double motorK = 0.015, inertia = 1e-4, friction = 1.5e-5;
-constexpr double windingOhms = 0.10, currentLimit = 28, escEfficiency = 0.96;
+// Averaged motor and ESC. Kt = Ke in SI units. Inertia includes the prop.
+// Use the 40 mm bench chart's 5.9 A peak as a provisional motor limit.
+constexpr double motorK = 60 / (2*pi*Quadcopter::motorKv);
+constexpr double inertia = 3e-8, friction = 2e-7;
+constexpr double windingOhms = 0.32, currentLimit = 5.9, escEfficiency = 0.90;
 
 double loadTorque(double speed) {
     return Quadcopter::reactionArm * Quadcopter::thrustCoeff * speed*speed + friction * speed;
@@ -33,10 +34,10 @@ struct Drive {
     double requested, emf, impedance;
 
     Drive(double speed, double target, double dt) {
-        // Feed forward steady drag and correct speed error with torque.
-        // Around hover this gives roughly the original 45 ms response.
-        constexpr double speedGain = 0.0019; // N m per rad/s
-        requested = (loadTorque(target) + speedGain * (target - speed)) / motorK;
+        // Compensate present drag, then approach the target with an
+        // estimated 15 ms time constant until voltage or current limits it.
+        constexpr double speedGain = inertia / 0.015;
+        requested = (loadTorque(speed) + speedGain * (target - speed)) / motorK;
 
         // Use mean speed over the tick for back EMF. With drag fixed at
         // the start of the tick, Vmotor = K * (w + dt/2 * dw/dt) + R * I
@@ -92,7 +93,7 @@ void Quadcopter::fly(Body& b, const Motors& targetSpeed, Battery& battery, doubl
         b.applyTorque((-spin(i) * torque) * up);
     }
     b.applyForce(-drag * length(b.velocity) * b.velocity);
-    b.applyTorque(-0.035 * b.omega);
+    b.applyTorque(-1e-5 * b.omega);
 }
 
 } // namespace robots

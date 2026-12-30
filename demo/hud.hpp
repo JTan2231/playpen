@@ -3,6 +3,8 @@
 #include "../environments/maps.hpp"
 #include "../graphics/raster.hpp"
 #include "../simulation/scene.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -71,6 +73,13 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     SurveyPhase phase{"360 SCAN",double(scene.ticks - panoramaStart - pass*passTicks)/passTicks};
     if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d",pass);
     return phase;
+}
+
+// Leave room for takeoff spikes while keeping idle loads visible with the motors off.
+inline int powerScale(const Scene& scene) {
+    double peak = 0;
+    for (double watts : scene.recentWatts) peak = std::max(peak,watts);
+    return std::max(10,10 * int(std::ceil(peak / 10)));
 }
 
 inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size_t scanCount,
@@ -244,23 +253,46 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     else
         std::snprintf(number,sizeof number,"CANDIDATE GAIN CUTOFF %.2f%%",100*scene.settings.minGain);
     text(image,348,541,number,muted,1);
-    std::snprintf(number,sizeof number,"%d MOTOR COMMANDS",network.commands);
+    std::snprintf(number,sizeof number,"%d RATE SETPOINTS",network.commands);
     text(image,564,541,number,aqua,1);
 
-    rect(28,584,4,32,aqua);
+    rect(28,578,4,40,aqua);
     auto reading = [&](int x, const char* label, const char* format, double value) {
-        text(image,x,580,label,muted,1);
+        text(image,x,576,label,muted,1);
         std::snprintf(number,sizeof number,format,value);
-        text(image,x,598,number,light);
+        text(image,x,592,number,light);
     };
     reading(46,"SPEED","%.2f M/S",sim::length(scene.drone().velocity));
     reading(166,"CENTER Z","%.2f M",scene.drone().position.z);
     reading(266,"TILT","%.1f DEG",scene.tiltDegrees());
-    rect(388,584,4,32,lowBattery ? amber : aqua);
+    rect(388,578,4,40,lowBattery ? amber : aqua);
     reading(406,"BATTERY","%.1f%%",100*battery.charge());
-    reading(498,"VOLTAGE","%.1f V",battery.voltage());
-    reading(590,"CURRENT","%.1f A",battery.current());
-    reading(682,"POWER",battery.watts() < 100 ? "%.1f W" : "%.0f W",battery.watts());
+    std::snprintf(number,sizeof number,"%.2f V  %.1f A",battery.voltage(),battery.current());
+    text(image,406,616,number,muted,1);
+    reading(508,"POWER",battery.watts() < 100 ? "%.1f W" : "%.0f W",battery.watts());
+    std::snprintf(number,sizeof number,"USED %.3f WH",battery.usedWh());
+    text(image,508,616,number,muted,1);
+
+    // One column per interval, with the newest sample at the right edge.
+    constexpr int right = 764, left = right - Scene::powerSamples, bottom = 623, plotHeight = 32;
+    const int scale = powerScale(scene);
+    std::snprintf(number,sizeof number,"LAST %d S",Scene::powerSeconds);
+    text(image,left,576,number,muted,1);
+    const int digits = std::snprintf(number,sizeof number,"0-%d W",scale);
+    text(image,right-6*digits,576,number,muted,1);
+    for (int offset : {0,plotHeight/2,plotHeight}) rect(left,bottom-offset,Scene::powerSamples,1,rule);
+    int column = right - int(scene.recentWatts.size());
+    int previous = -1;
+    for (double watts : scene.recentWatts) {
+        const int row = bottom - std::lround(plotHeight * watts / scale);
+        rect(column,row,1,bottom-row,0x18454c);
+        if (previous < 0) previous = row;
+        rect(column,std::min(row,previous),1,1+std::abs(row-previous),aqua);
+        previous = row;
+        ++column;
+    }
+    if (previous >= 0) rect(right-2,previous-1,3,3,light);
+
     double rpm = 0;
     for (int i = 0; i < 4; ++i) {
         const double w = scene.quad.outputs.speed[i];

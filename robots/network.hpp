@@ -33,7 +33,7 @@ struct QuadPacket {
 class ScanNode {
 public:
     explicit ScanNode(CameraMount lens, double minGain = defaultMinGain, int cameraPeriod = framePeriod);
-    std::optional<Sample<Motors>> receive(const QuadPacket& packet);
+    std::optional<Sample<RateSetpoint>> receive(const QuadPacket& packet);
     Estimate estimate() const { return scan.estimate(); }
     const TrackingStats& tracking() const { return scan.tracking(); }
     Navigation::Occupancy occupancy(sim::Vec3 p) const { return navigation.occupancy(p); }
@@ -55,30 +55,30 @@ private:
     Navigation navigation;
     SurveyRoute survey;
     SurveySearch search;
-    int currentScore = 0, lastMotion = -1;
+    int currentScore = 0, lastMotion = -1, lastCommand = -commandPeriod;
 };
 
-// Sensor uploads and motor replies share a synchronous TCP connection.
+// Sensor uploads and rate setpoints share a synchronous TCP connection.
 // Ticks are capture timestamps, independent of transport time.
 class RoomNetwork {
 public:
-    RoomNetwork(WifiSettings wifi, ScanNode host, int imuPeriod = 1);
+    RoomNetwork(WifiSettings wifi, ScanNode host);
     void step(int tick, const Sample<ImuReading>& motionSample, const Sample<RgbFrame>& frame);
     double radioWatts() const;
     void disconnect() { latest.reset(); link.reset(); }
     const ScanNode& host() const { return receiver; }
-    const std::optional<Sample<Motors>>& command() const { return latest; }
+    const std::optional<Sample<RateSetpoint>>& command() const { return latest; }
     const NetworkStats& stats() const { return counts; }
 
 private:
     WifiSettings wifi;
     std::optional<net::WifiLink> link;
     ScanNode receiver;
-    std::optional<Sample<Motors>> latest;
+    std::optional<Sample<RateSetpoint>> latest;
     NetworkStats counts;
-    int lastTick = -1, imuPeriod = 1;
+    int lastTick = -1;
 
-    void reply(const Sample<Motors>& command);
+    void reply(const Sample<RateSetpoint>& command);
 };
 
 } // namespace robots

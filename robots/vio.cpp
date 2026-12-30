@@ -6,7 +6,6 @@ namespace robots {
 namespace {
 
 using namespace sim;
-constexpr double focal = RgbFrame::width*0.5;
 constexpr double square(double x) { return x*x; }
 
 Vec3 axis(int i) {
@@ -140,7 +139,7 @@ void VisualOdometry::constrain(const Track& track, int first, Row& delta) {
     const Vec3 bc = cross(rows[1],rows[2]);
     const double det = dot(rows[0],bc);
     // Reject nearly parallel rays after accounting for camera rotation.
-    if (det < n*n*n*square(2/focal)) return;
+    if (det < n*n*n*square(2/Camera::focal)) return;
     const Vec3 point = cameras[0].position +
         (rhs.x*bc+rhs.y*cross(rows[2],rows[0])+rhs.z*cross(rows[0],rows[1]))/det;
 
@@ -160,9 +159,9 @@ void VisualOdometry::constrain(const Track& track, int first, Row& delta) {
             // Pixel coordinates decrease along camera Y and Z. Derivatives
             // for the rotational part include the camera's arm from the IMU.
             const double ratio = ray[k]/ray.x;
-            eq.residual = focal*(ratio-track.rays[i][k]);
+            eq.residual = Camera::focal*(ratio-track.rays[i][k]);
             error += square(eq.residual);
-            eq.feature = (focal/ray.x)*camera.orientation.rotate(ratio*axis(0)-axis(k));
+            eq.feature = (Camera::focal/ray.x)*camera.orientation.rotate(ratio*axis(0)-axis(k));
             const Vec3 turn = cross(eq.feature,point-poses[first+i].position);
             const int offset = base+6*(first+i);
             for (int j = 0; j < 3; ++j) {
@@ -247,8 +246,7 @@ bool VisualOdometry::observe(const Sample<RgbFrame>& image) {
         if (!fresh) ++tracking.tracked;
         auto& track = it->second;
         track.tick = image.tick;
-        const auto ray = Camera::ray(feature.x,feature.y);
-        track.rays[track.count++] = {1,ray.y/focal,ray.z/focal};
+        track.rays[track.count++] = Camera::ray(feature.x,feature.y)/Camera::focal;
     }
     Row delta{};
     for (auto it = tracks.begin(); it != tracks.end();) {

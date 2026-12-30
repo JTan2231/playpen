@@ -30,7 +30,7 @@ struct Span {
 struct View {
     RgbFrame& image;
     Vec3 origin, first, right, down;
-    Vec3 depth = cross(right,down)/(0.5*width);
+    Vec3 depth = cross(right,down)/Camera::focal;
     std::vector<double> inverseDepth = std::vector<double>(width*height);
 
     template<std::size_t N, class Paint>
@@ -53,7 +53,7 @@ struct View {
     Vec3 project(Vec3 p) const {
         p -= origin;
         const double t = dot(p,depth);
-        return {t,dot(p,right)+(width-1)*0.5*t,dot(p,down)+(height-1)*0.5*t};
+        return {t,dot(p,right)+Camera::centerX*t,dot(p,down)+Camera::centerY*t};
     }
 
     void triangle(const ObstacleMesh::Face& face) {

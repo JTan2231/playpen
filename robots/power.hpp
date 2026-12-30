@@ -5,12 +5,13 @@
 
 namespace robots {
 
-// 4S LiPo, 14.8 V nominal. The pack is included in the quad's flying mass.
+// LAVA II 1S LiHV. Resistance includes the BT2.0 lead and is estimated.
 class Battery {
 public:
-    static constexpr double capacityAh = 3.7, resistance = 0.020;
+    static constexpr double capacityAh = 0.280, resistance = 0.030;
+    static constexpr double nominalVoltage = 3.8, fullVoltage = 4.35, cutoff = 3.0;
     static constexpr double capacityCoulombs = capacityAh * 3600;
-    static constexpr double maxCurrent = 45 * capacityAh;
+    static constexpr double maxCurrent = 95 * capacityAh;
 
     explicit Battery(double initialCharge = 1) : coulombs(initialCharge * capacityCoulombs) {
         if (!(initialCharge >= 0 && initialCharge <= 1))
@@ -37,8 +38,9 @@ public:
     Supply supply(double dt, const Load& demand) {
         if (!powered()) return {};
         const double open = openCircuit();
-        double low = open - resistance * maxCurrent, high = open;
-        if (demand(low) > low * maxCurrent) {
+        const double limit = std::min(maxCurrent,(open-cutoff)/resistance);
+        double low = open - resistance * limit, high = open;
+        if (demand(low) > low * limit) {
             tripped = true;
             terminal = amps = 0;
             return {};
@@ -68,13 +70,13 @@ private:
     double peakPower = 0, peakAmps = 0;
     bool tripped = false;
 
-    // Approximate open-circuit discharge curve with a shallow middle
-    // section and steeper ends at 3.2 and 4.2 V per cell.
+    // Approximate open-circuit voltages at 0%, 20%, 80% and 100%
+    // are 3.20, 3.65, 3.95 and 4.35 V respectively.
     double openCircuit() const {
         const double soc = charge();
-        if (soc < 0.2) return 12.8 + 7 * soc;
-        if (soc > 0.8) return 16.8 - 7 * (1 - soc);
-        return 14.8 + 2 * (soc - 0.5);
+        if (soc < 0.2) return 3.2 + 2.25 * soc;
+        if (soc > 0.8) return fullVoltage - 2 * (1 - soc);
+        return nominalVoltage + 0.5 * (soc - 0.5);
     }
 };
 

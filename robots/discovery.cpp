@@ -10,8 +10,8 @@ using namespace sim;
 static bool visible(SurfacePoint sample, Vec3 origin, Quat view) {
     if (dot(sample.normal,origin-sample.point) <= 0) return false;
     const Vec3 p = view.inverseRotate(sample.point-origin);
-    constexpr double aspect = double(RgbFrame::height)/RgbFrame::width;
-    return p.x > 0 && std::abs(p.y) <= p.x && std::abs(p.z) <= aspect*p.x;
+    return p.x > 0 && Camera::focal*std::abs(p.y) <= RgbFrame::width*0.5*p.x
+                   && Camera::focal*std::abs(p.z) <= RgbFrame::height*0.5*p.x;
 }
 
 void Discovery::beginView(Vec3 origin, Quat view) {

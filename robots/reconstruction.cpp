@@ -8,20 +8,20 @@ namespace {
 
 using namespace sim;
 constexpr int w = RgbFrame::width, h = RgbFrame::height;
-constexpr double focal = w*0.5;
 
 // Homogeneous pixel coordinates. Division by the forward component
 // gives top-left based coordinates, with the first pixel centered at 0.5.
 Vec3 project(Vec3 p) {
-    return {p.x, w*0.5*p.x - focal*p.y, h*0.5*p.x - focal*p.z};
+    return {p.x, w*0.5*p.x - Camera::focal*p.y, h*0.5*p.x - Camera::focal*p.z};
 }
 
 // Pixel-center rays with unit forward depth in the camera frame.
 struct Rays {
     Vec3 first, right, down;
 
-    explicit Rays(Quat q) : first(q.rotate(Camera::ray(0,0))/focal),
-                            right(q.rotate({0,-1/focal,0})), down(q.rotate({0,0,-1/focal})) {}
+    explicit Rays(Quat q) : first(q.rotate(Camera::ray(0,0))/Camera::focal),
+                            right(q.rotate({0,-1/Camera::focal,0})),
+                            down(q.rotate({0,0,-1/Camera::focal})) {}
     Vec3 operator()(double x, double y) const { return first + x*right + y*down; }
 };
 
@@ -277,7 +277,7 @@ RoomScan::Keyframe RoomScan::reconstruct() {
             if (!(d > 0 && incidence >= 0.1)) continue;
             if (!left.sees(r,d,color) || !right.sees(r,d,color)) continue;
             const SurfacePoint sample{origin + predicted.rotate(r)/d,predicted.rotate(normal)};
-            const double step = 2/(focal*d);
+            const double step = 2/(Camera::focal*d);
             observations.push_back({sample,color,step*step/incidence,x%4 == 0 && y%4 == 0});
         }
     }
