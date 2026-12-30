@@ -2,16 +2,14 @@ CXX ?= c++
 CXXFLAGS ?= -O3
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic
 
-PHYSICS = build/physics/contacts.o
-VEHICLES = $(PHYSICS) build/robots/vehicles.o
 SENSORS = build/robots/camera.o build/robots/sensors.o
 SCAN = build/network/wifi.o build/robots/discovery.o build/robots/search.o build/robots/mapping.o \
        build/robots/features.o build/robots/vio.o build/robots/tracking.o \
        build/robots/reconstruction.o build/robots/network.o
-ROBOTS = $(VEHICLES) $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
-ENVIRONMENTS = build/environments/indoor.o build/environments/maps.o build/environments/apartment.o \
-               build/environments/apartment_paint.o build/environments/apartment_clutter.o
-SIMULATION = $(ROBOTS) $(ENVIRONMENTS) build/simulation/routes.o build/simulation/setup.o build/simulation/scene.o
+DRONE = build/robots/vehicles.o $(SENSORS) $(SCAN) build/robots/navigation.o build/robots/control.o build/robots/robot.o
+APARTMENT = build/environments/indoor.o build/environments/apartment.o \
+            build/environments/apartment_paint.o build/environments/apartment_clutter.o
+SIMULATION = build/physics/contacts.o $(DRONE) $(APARTMENT) build/simulation/scene.o
 GRAPHICS = build/graphics/viewer.o build/graphics/window.o
 DEMO = $(SIMULATION) $(GRAPHICS) build/demo/render.o build/demo/main.o
 
@@ -20,7 +18,7 @@ GRAPHICS += build/graphics/window_macos.o
 LDLIBS += -framework AppKit -framework CoreGraphics
 endif
 
-.PHONY: all run faults sensors room apartment bench clean
+.PHONY: all run apartment bench clean
 all: playpen
 
 playpen: $(DEMO)
@@ -39,20 +37,12 @@ build/%.o: %.mm
 run: playpen
 	./playpen
 
-faults: playpen
-	./playpen --faults --once
-
-sensors: playpen
-	./playpen --sensors --once
-
-room: playpen
-	./playpen --scenario room --once
-
 apartment: playpen
-	./playpen --scenario apartment --once
+	./playpen --once
 
+RUNS ?= 1
 bench: playpen
-	./playpen --headless 100
+	./playpen --headless $(RUNS)
 
 clean:
 	rm -rf build playpen
@@ -137,8 +127,8 @@ apartment-map: build/capture-apartment build/map-slamformer slamformer-weights
 		stream=$$(mktemp "$${TMPDIR:-/tmp}/apartment.XXXXXXXX"); \
 		trap 'unlink "$$stream"' EXIT; \
 	fi; \
-	echo "Recording apartment tour (trash $${TRASH:-scene defaults})..."; \
-	build/capture-apartment "$$stream" --tour $${TRASH:+--trash "$$TRASH"}; \
+	echo "Recording guided apartment survey (trash $${TRASH:-scene defaults})..."; \
+	build/capture-apartment "$$stream" --full $${TRASH:+--trash "$$TRASH"}; \
 	build/map-slamformer $(SF_DATA)/weights.bin "$$stream" "$$@"
 
 -include $(SF_MODEL:.o=.d) build/slamformer/pack.d build/tools/capture_apartment.d \

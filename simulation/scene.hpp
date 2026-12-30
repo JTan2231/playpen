@@ -1,47 +1,51 @@
 #pragma once
 
-#include "setup.hpp"
+#include "../environments/maps.hpp"
+#include "../robots/network.hpp"
+#include "../robots/robot.hpp"
 #include <algorithm>
+#include <cmath>
 #include <vector>
-#include <cassert>
 
 namespace simulation {
 
+struct Settings {
+    const char* sceneFile = nullptr;
+    environments::ApartmentTrash trash{};
+    double cameraAngle = robots::defaultCameraAngle;
+    robots::SensorNoise noise{};
+    unsigned actuatorNoise = robots::defaultActuatorNoise;
+    robots::WifiSettings wifi{};
+    double minGain = robots::defaultMinGain;
+};
+
 struct Scene {
-    static constexpr int hz = robots::tickRate, duration = 24;
+    static constexpr int hz = robots::tickRate, descentTicks = 4*hz;
     static constexpr double dt = 1.0 / hz;
 
+    Settings settings;
     sim::World world;
     environments::IndoorLayout indoor;
     robots::CameraAppearance appearance;
-    std::optional<robots::RoverRobot> rover;
     robots::QuadRobot quad;
-    std::optional<robots::RoomNetwork> network;
+    robots::RoomNetwork network;
     int ticks = 0;
-    double distance = 0;
     std::size_t currentSpace = 0;
 
-    std::optional<Scenario> scenario;
-
-    explicit Scene(const Scenario* scenario = nullptr);
-    explicit Scene(const Setup& setup);
+    explicit Scene(const Settings& settings = {});
     double time() const { return ticks * dt; }
-    bool guided() const { return network && network->host().guided(); }
-    int passes() const { return guided() ? network->host().route().passes : 1; }
-    bool returning() const { return guided() && network->host().route().returnStart >= 0; }
+    int passes() const { return network.host().route().passes; }
+    bool returning() const { return network.host().route().returnStart >= 0; }
     int returnDuration() const {
         if (!returning()) return 0;
-        const auto& route = network->host().route();
+        const auto& route = network.host().route();
         return route.descentTick() - route.returnStart;
     }
-    int endTick() const {
-        return duration*hz + (guided() ? network->host().route().descentTick() - robots::orbitEnd : 0);
-    }
-    bool blocked() const { return guided() && network->host().route().blocked; }
+    int endTick() const { return network.host().route().descentTick() + descentTicks; }
+    bool finished() const { return ticks >= endTick(); }
+    bool blocked() const { return network.host().route().blocked; }
     std::size_t spacesVisited() const { return std::count(visited.begin(), visited.end(), true); }
-    bool hasRover() const { return rover.has_value(); }
-    const sim::Body& car() const { assert(hasRover()); return world.bodies.front(); }
-    const sim::Body& drone() const { return world.bodies[quadIndex()]; }
+    const sim::Body& drone() const { return world.bodies.front(); }
     double tiltDegrees() const {
         const double up = drone().orientation.rotate({0,0,1}).z;
         return std::acos(std::clamp(up,-1.0,1.0))*180/sim::pi;
@@ -49,9 +53,8 @@ struct Scene {
     void step();
 
 private:
-    Scene(const Setup& setup, environments::Map map);
+    Scene(const Settings& settings, environments::Map map, const robots::SensorConfig& sensors);
     std::vector<bool> visited;
-    std::size_t quadIndex() const { return hasRover() ? 1 : 0; }
     void sampleSensors();
     void recordVisit();
 };

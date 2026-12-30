@@ -7,11 +7,8 @@
 
 namespace robots {
 
-ScanNode::ScanNode(CameraMount lens) : scan(lens,localStart), lens(lens) {}
-
-ScanNode::ScanNode(CameraMount lens, SurveyStart opening, double minGain, int cameraPeriod)
-    : scan(lens,localStart), lens(lens), cameraPeriod(cameraPeriod), navigation(std::in_place),
-      survey(opening), search(minGain) {}
+ScanNode::ScanNode(CameraMount lens, double minGain, int cameraPeriod)
+    : scan(lens,localStart), lens(lens), cameraPeriod(cameraPeriod), search(minGain) {}
 
 std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (!packet.motion || packet.motion->tick <= lastMotion) return std::nullopt;
@@ -24,33 +21,33 @@ std::optional<Sample<Motors>> ScanNode::receive(const QuadPacket& packet) {
     if (const auto keyframe = scan.read(*packet.motion,image)) {
         history.beginView(keyframe->origin,keyframe->rotation);
         for (const auto& update : keyframe->changes) history.observe(update);
-        if (navigation) navigation->observe(keyframe->tick,keyframe->origin,keyframe->changes);
+        navigation.observe(keyframe->tick,keyframe->origin,keyframe->changes);
     }
     const auto state = scan.estimate();
     if (image) {
         const auto origin = state.position + state.orientation.rotate(lens.offset);
         const auto rotation = state.orientation*lens.rotation;
-        if (navigation) navigation->view(origin,rotation,image->value);
+        navigation.view(origin,rotation,image->value);
         currentScore = history.score(origin,rotation);
     }
     // Wait for both streams before starting control. Between exposures
     // each fresh IMU reading still needs a new stabilizing command.
-    if (!navigation || !scan.frames()) return std::nullopt;
+    if (!scan.frames()) return std::nullopt;
 
-    const auto position = navigation->track(state.position);
+    const auto position = navigation.track(state.position);
     // Plan from the latest observations when the drone reaches a waypoint.
     if (survey.legDue(tick)) {
         // Start each new leg where the planner located the quad, including
         // after a turn. Only a larger miss is evidence of an obstruction.
         if (survey.passes > 1 && position) {
             if (length(*position-survey.to.position) >= 2*Navigation::resolution)
-                navigation->missed(*position,survey.to.position);
+                navigation.missed(*position,survey.to.position);
             survey.to.position = *position;
         }
         std::optional<Viewpoint> next;
         if (position && survey.returnStart < 0)
-            next = search.nextView({*position,survey.to.yaw},lens,*navigation,history);
-        survey.nextLeg(tick,position,next,*navigation,cameraPeriod);
+            next = search.nextView({*position,survey.to.yaw},lens,navigation,history);
+        survey.nextLeg(tick,position,next,navigation,cameraPeriod);
     }
     // Ease map corrections into the reference over 250 ms. Stabilization
     // uses the local visual-inertial estimate at the current IMU tick.

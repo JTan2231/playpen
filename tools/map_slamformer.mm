@@ -31,17 +31,16 @@ Vec3 poseColumn(const Prediction& frame, int col) {
 }
 
 std::vector<Gaussian> cloud(const Recording& stream, const std::vector<Prediction>& frames) {
-    // Model camera axes are right, down, forward. Undo the tour's 40 degree
+    // Model camera axes are right, down, forward. Undo the camera's 40 degree
     // downward mount and average the predicted up vectors to level the map.
     constexpr double tilt = 40*sim::pi/180;
     Vec3 up;
     for (const auto& f : frames)
         up -= std::cos(tilt)*poseColumn(f,1) + std::sin(tilt)*poseColumn(f,2);
     up = normalized(up);
-    // Put the first straight leg of the tour along +X, using estimated poses.
-    Vec3 travel = poseColumn(frames[std::max(1u,stream.count/5)],3) - poseColumn(frames.front(),3);
-    if (length(cross(up,travel)) < 1e-6) travel = poseColumn(frames.front(),0);
-    const Vec3 forward = normalized(cross(up,travel));
+    // The survey starts with a turn over the pad. Align +X with the
+    // initial camera heading, which is defined even without translation.
+    const Vec3 forward = normalized(cross(up,poseColumn(frames.front(),2)));
     const Vec3 right = cross(forward,up);
 
     // Keep the most confident RGB sample per voxel across all views.

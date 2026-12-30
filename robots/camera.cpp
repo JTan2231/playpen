@@ -80,9 +80,11 @@ struct View {
                   [&](int,int,double) { return face.color; });
     }
 
-    void box(Vec3 center, Vec3 half, Quat q, std::array<Color,3> colors,
-             const Camera* camera = nullptr, std::size_t obstacle = 0) {
-        const Vec3 p = q.inverseRotate(origin - center);
+    void box(const Box& box, std::size_t obstacle, const CameraAppearance::Texture& texture) {
+        constexpr Color colors[] = {0x8b9cae,0x738698,0xc1cfdc};
+        const Vec3 half = box.half;
+        const Quat q = box.orientation;
+        const Vec3 p = q.inverseRotate(origin - box.center);
         if (std::abs(p.x) < half.x && std::abs(p.y) < half.y && std::abs(p.z) < half.z) {
             // A protruding lens can be inside an opaque obstacle after an impact.
             std::fill(inverseDepth.begin(), inverseDepth.end(), std::numeric_limits<double>::infinity());
@@ -107,17 +109,13 @@ struct View {
             for (Vec3 e : edges) rows.clip(e.x + std::max(0.0,(width-1)*e.y),e.z);
             if (rows.first > rows.last) continue;
             rasterize(edges,rows,inv,[&](int x, int y, double z) {
-                if (camera && obstacle == 0 && camera->floorPaint && i == 2 && p.z > 0) {
-                    const Vec3 point = origin + (first + x*right + y*down)/z;
-                    return camera->floorPaint(point.x, point.y);
-                }
-                if (camera && camera->obstacleTexture) {
+                if (texture) {
                     // u and v already contain the face coordinates times inverse depth.
                     Vec3 point;
                     point[i] = std::copysign(half[i], p[i]);
                     point[j] = (u.x + x*u.y + y*u.z)/z;
                     point[k] = (v.x + x*v.y + y*v.z)/z;
-                    return camera->obstacleTexture(obstacle,i,point,half,colors[i]);
+                    return texture(obstacle,i,point,half,colors[i]);
                 }
                 return colors[i];
             });
@@ -137,20 +135,10 @@ RgbFrame Camera::operator()(const SensorInput& input) const {
               q.rotate({0,-1,0}), q.rotate({0,0,-1})};
     const auto boxes = obstacleMesh ? std::min(obstacleMesh->first,world.obstacles.size())
                                     : world.obstacles.size();
-    for (std::size_t i = 0; i < boxes; ++i) {
-        const Box& obstacle = world.obstacles[i];
-        constexpr std::array<Color,3> gray{0x8b9cae,0x738698,0xc1cfdc};
-        view.box(obstacle.center, obstacle.half, obstacle.orientation,
-                 obstacleColors ? obstacleColors(i) : gray, this, i);
-    }
+    for (std::size_t i = 0; i < boxes; ++i)
+        view.box(world.obstacles[i], i, obstacleTexture);
     if (obstacleMesh)
         for (const auto& face : obstacleMesh->faces) view.triangle(face);
-    for (std::size_t i = 0; i < world.bodies.size(); ++i) {
-        if (i == input.body) continue;
-        const Body& body = world.bodies[i];
-        const Color c = bodyColor ? bodyColor(i) : 0x535e6b;
-        view.box(body.position, body.half, body.orientation, {c,c,c});
-    }
     return image;
 }
 

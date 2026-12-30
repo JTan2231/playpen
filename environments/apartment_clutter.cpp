@@ -12,6 +12,7 @@ namespace {
 using sim::Vec3;
 using sim::Quat;
 
+constexpr double maxClutterHeight = 1.4; // Keep scattered piles below the survey flight path.
 constexpr Color ink = 0x253348, cream = 0xfff3db, gold = 0xffb341;
 
 // Exposed horizontal rectangles, in metres. The fixed furniture is axis aligned.
@@ -25,7 +26,7 @@ struct Surface {
 
 void subtractFootprint(std::vector<Surface>& surfaces, Vec3 center, Vec3 half) {
     const Vec3 lo = center-half, hi = center+half;
-    if (lo.z >= maxCartonHeight) return; // Ceilings and lintels.
+    if (lo.z >= maxClutterHeight) return; // Ceilings and lintels.
     std::vector<Surface> exposed;
     for (auto s : surfaces) {
         if (hi.z <= s.hi.z+1e-9 || lo.x >= s.hi.x || hi.x <= s.lo.x ||
@@ -252,7 +253,7 @@ struct Piles {
         }};
         for (auto& v : edge) v = p + product(v,{w,d,0});
 
-        const double width = std::min(w,d), ceiling = placed ? p.z+size.z : maxCartonHeight;
+        const double width = std::min(w,d), ceiling = placed ? p.z+size.z : maxClutterHeight;
         const Generator& generator = placed ? *placed : choose(width);
         const Color color = pick(generator.colors);
         const double h = placed ? size.z : std::min(ceiling-p.z,
@@ -352,12 +353,12 @@ struct Piles {
                 const Vec3 delta = box.center-floor.center;
                 if (std::abs(delta.x) >= floor.half.x || std::abs(delta.y) >= floor.half.y) continue;
                 const auto support = finishes[i-layout.firstBox].support;
-                if (support == Support::none || box.center.z+box.half.z >= maxCartonHeight) continue;
+                if (support == Support::none || box.center.z+box.half.z >= maxClutterHeight) continue;
                 surfaces.push_back({box.center-box.half,box.center+box.half});
                 if (support == Support::rim)
                     subtractFootprint(surfaces,box.center,{box.half.x*basinWidth,box.half.y*basinDepth,1});
             }
-            subtractFootprint(surfaces,layout.launchPad,{1,1,maxCartonHeight});
+            subtractFootprint(surfaces,layout.launchPad,{1,1,maxClutterHeight});
             for (const auto& box : footprints) subtractFootprint(surfaces,box.center,box.half);
 
             double available = 0;

@@ -9,10 +9,8 @@ namespace robots {
 inline const Stream<ImuReading> imu{"imu"};
 inline const Stream<RgbFrame> camera{"camera"};
 
-inline const CameraMount roverLens{{0.46,0,0.12}, sim::Quat::axisAngle({0,1,0},sim::pi/12)};
-inline const CameraMount quadLens{{0,0.04,-0.06}, sim::Quat::axisAngle({0,1,0},sim::pi/2)};
 inline CameraMount quadCameraMount(double degrees) {
-    return {quadLens.offset, sim::Quat::axisAngle({0,1,0},degrees*sim::pi/180)};
+    return {{0,0.04,-0.06}, sim::Quat::axisAngle({0,1,0},degrees*sim::pi/180)};
 }
 
 // Zero leaves a stream clean. Levels 1–100 scale linearly.

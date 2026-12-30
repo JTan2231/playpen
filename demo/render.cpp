@@ -9,13 +9,10 @@ using namespace environments;
 using namespace graphics;
 using namespace sim;
 using robots::Quadcopter;
-using robots::Rover;
 
 namespace {
 
 constexpr Color rubber = 0x222733, steel = 0x535e6b;
-constexpr Color fault = 0xff5250;
-const Quat sideways = Quat::axisAngle({1,0,0}, pi/2);
 
 // Fit the projected corners of the individual spaces. Using one enclosing
 // box would leave a lot of empty space on an L-shaped floor plan.
@@ -63,7 +60,7 @@ void drawRoom(Raster& r, const Scene& scene) {
     auto paintedBox = [&](std::size_t i, Color base) {
         const Box& b = map[i];
         r.box(b.center,b.half,[&](int axis, Vec3 p) {
-            return texture ? texture(i,axis,p,b.half,base) : base;
+            return texture(i,axis,p,b.half,base);
         },b.orientation);
     };
     // Cut away ceilings and lintels. Keep the silhouette of each divider
@@ -85,8 +82,7 @@ void drawRoom(Raster& r, const Scene& scene) {
     }
     const auto& mesh = scene.appearance.obstacleMesh;
     const auto end = mesh ? std::min(mesh->first,map.size()) : map.size();
-    for (std::size_t i = indoor.firstBox; i < end; ++i)
-        paintedBox(i,scene.appearance.obstacleColors ? scene.appearance.obstacleColors(i)[2] : white);
+    for (std::size_t i = indoor.firstBox; i < end; ++i) paintedBox(i,white);
     if (mesh)
         for (const auto& f : mesh->faces)
             r.triangle(r.project(f.a),r.project(f.b),r.project(f.c),f.color);
@@ -95,13 +91,12 @@ void drawRoom(Raster& r, const Scene& scene) {
 // Paint and shade the static floor once by projecting samples back to Z=0.
 void ground(Raster& r, const Scene& scene) {
     const auto& map = scene.world.obstacles;
-    const bool room = !scene.indoor.spaces.empty();
     const auto& indoor = scene.indoor;
-    const std::size_t floors = room ? indoor.spaces.size() : !map.empty();
+    const std::size_t floors = indoor.spaces.size();
     // Compute the shadow footprints once, including tilted pieces of litter.
     struct Shadow { Vec3 center, half; };
     std::vector<Shadow> shadows;
-    for (std::size_t i = room ? indoor.firstBox : 1; i < map.size(); ++i)
+    for (std::size_t i = indoor.firstBox; i < map.size(); ++i)
         shadows.push_back({map[i].center,map[i].bounds()});
     for (int y = 0; y < height*2; ++y) {
         const double v = (y-r.originY)/(2*r.scale*se);
@@ -127,11 +122,8 @@ void ground(Raster& r, const Scene& scene) {
             c = mix(c,0x040810,0.66 - edge*1.4);
             r.samples[y*pitch + x] = {c, -100};
             if (floor == floors) continue;
-            if (room && scene.appearance.obstacleTexture) {
-                const auto& slab = map[floor];
-                c = scene.appearance.obstacleTexture(floor,2,p-slab.center,slab.half,roomFloor);
-            } else if (scene.appearance.floorPaint) c = scene.appearance.floorPaint(p.x,p.y);
-            else c = 0xc1cfdc;
+            const auto& slab = map[floor];
+            c = scene.appearance.obstacleTexture(floor,2,p-slab.center,slab.half,apartmentWood);
             for (const auto& box : shadows) {
                 const Vec3 q = p - box.center;
                 const double d = std::max(std::abs(q.x) - box.half.x, std::abs(q.y) - box.half.y);
@@ -150,59 +142,10 @@ void ground(Raster& r, const Scene& scene) {
         r.box(slab.center - Vec3{0,0,0.001}, slab.half, 0x4e6174);
         r.box({slab.center.x,slab.center.y,-0.075}, {slab.half.x+0.002,slab.half.y+0.002,0.014}, 0x253343);
     }
-    if (room) return drawRoom(r,scene);
-    for (std::size_t i = 1; i < map.size(); ++i) {
-        const Box& b = map[i];
-        const Vec3 top = b.center + Vec3{0,0,b.half.z};
-        r.box(b.center, b.half, 0x8b9cae);
-        r.box(top, {b.half.x, b.half.y, 0.012}, 0xe7eff3);
-        r.box(top + Vec3{0,0,0.013}, {b.half.x-0.045,b.half.y-0.045,0.002}, 0xc1cfdc);
-        for (int dx : {-1,1})
-            for (int dy : {-1,1})
-                r.cylinder(top+Vec3{dx*(b.half.x-0.09),dy*(b.half.y-0.09),0.016},
-                           0.024, 0.003, steel, {}, 1, 8);
-        r.box(top - Vec3{0,0,0.10}, {b.half.x+0.003,b.half.y+0.003,0.045}, 0x384656);
-        for (double x = -b.half.x + 0.04; x < b.half.x - 0.1; x += 0.17) {
-            const Vec3 p = top + Vec3{x,-b.half.y-0.005,-0.145};
-            r.quad(r.project(p), r.project(p + Vec3{0.085,0,0}), r.project(p + Vec3{0.14,0,0.09}),
-                   r.project(p + Vec3{0.055,0,0.09}), 0xffc454);
-        }
-    }
+    drawRoom(r,scene);
 }
 
-void drawRover(Raster& r, const Body& b, const Rover& model, unsigned faults = 0) {
-    const Quat q = b.orientation;
-    auto part = [&](Vec3 p, Vec3 half, Color c) { r.box(b.localToWorld(p), half, c, q); };
-    part({0,0,-0.052}, {0.48,0.24,0.079}, rubber);
-    part({0,0,0.044}, {0.45,0.241,0.075}, orange);
-    part({-0.02,0,0.132}, {0.265,0.21,0.031}, 0xff9838);
-    part({-0.05,0,0.175}, {0.13,0.17,0.014}, rubber);
-    for (int s : {-1,1}) {
-        part({0,0.245*s,0.11}, {0.40,0.016,0.016}, steel);
-        part({0.455,0.155*s,0.048}, {0.015,0.061,0.03}, 0xfffee4);
-        part({-0.46,0.155*s,0.05}, {0.015,0.05,0.025}, 0xff351c);
-        part({0.338,0.095*s,0.122}, {0.078,0.024,0.004}, white);
-    }
-    r.cylinder(b.localToWorld({-0.05,0,0.218}),0.105,0.036,steel,q);
-    r.cylinder(b.localToWorld({-0.05,0,0.254}),0.083,0.007,white,q);
-
-    for (int i = 0; i < 4; ++i) {
-        const bool failed = faults & (1u << i);
-        const auto& wheel = model.wheels[i];
-        const Vec3 center = b.localToWorld(Rover::mount(i)) - Vec3{0,0,wheel.extension};
-        const Quat steer = q * Quat::axisAngle({0,0,1},wheel.steer);
-        const Vec3 outside = steer.rotate({0, i%2 ? -1.0 : 1.0, 0});
-        r.cylinder(center, Rover::radius-0.008,0.068,rubber,steer*sideways);
-        r.cylinder(center+outside*0.07,0.094,0.008,steel,steer*sideways);
-        r.cylinder(center+outside*0.08,0.053,0.009,failed ? fault : orange,steer*sideways);
-        for (int j = 0; j < 12; ++j) {
-            const Quat spin = steer * Quat::axisAngle({0,1,0},wheel.angle + j*pi/6);
-            r.box(center+spin.rotate({0,0,0.15}), {0.022,0.069,0.010}, failed ? fault : 0x373f4c, spin);
-        }
-    }
-}
-
-void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned faults = 0) {
+void drawDrone(Raster& r, const Body& b, const Quadcopter& model) {
     const Quat q = b.orientation;
     for (int sign : {-1,1}) {
         r.box(b.position,{0.35,0.033,0.024},rubber, q * Quat::axisAngle({0,0,1},sign*pi/4));
@@ -214,7 +157,6 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
     r.box(b.localToWorld({0.201,0,0.033}),{0.01,0.036,0.018},white,q);
     r.box(b.localToWorld({0.067,0,0.10}),{0.025,0.098,0.005},white,q);
     for (int i = 0; i < 4; ++i) {
-        const bool failed = faults & (1u << i);
         const Vec3 hub = b.localToWorld(Quadcopter::mount(i));
         const Vec3 up = q.rotate({0,0,1});
         const Quat rot = q * Quat::axisAngle({0,0,1}, model.angle[i]);
@@ -223,8 +165,8 @@ void drawDrone(Raster& r, const Body& b, const Quadcopter& model, unsigned fault
             r.cylinder(hub,Quadcopter::propRadius,0,rubber,q,0.25);
         r.box(hub + 0.009*up,{Quadcopter::propRadius,0.022,0.006},rubber,rot);
         for (double x : {-0.16,0.16})
-            r.box(hub + rot.rotate({x,0,0.012}),{0.018,0.022,0.004},failed ? fault : teal,rot);
-        r.cylinder(hub+0.019*up,0.033,0.018,failed ? fault : (i < 2 ? white : teal),q);
+            r.box(hub + rot.rotate({x,0,0.012}),{0.018,0.022,0.004},teal,rot);
+        r.cylinder(hub+0.019*up,0.033,0.018,i < 2 ? white : teal,q);
     }
 }
 
@@ -301,8 +243,8 @@ void highlightDrone(Color* image, const Raster& r, const Body& drone, Panel pane
     }
 }
 
-// Reconstruct the receiving surface from depth so the shadow climbs blocks.
-void shadow(Raster& r, Vec3 p, bool aerial) {
+// Reconstruct the receiving surface from depth so the shadow falls on furniture.
+void shadow(Raster& r, Vec3 p) {
     const Vec3 screen = r.project(p);
     const Vec3 foot = r.project({p.x,p.y,0});
     const int left = std::max(0, int(screen.x)-90), right = std::min(pitch, int(screen.x)+121);
@@ -316,11 +258,11 @@ void shadow(Raster& r, Vec3 p, bool aerial) {
             const double across = (x-screen.x)/(2*r.scale) - 0.11*h;
             const double along = (y-screen.y)/(2*r.scale) - ce*h;
             const double d2 = across*across + along*along;
-            const double opacity = aerial ? (0.26-1.20*d2)/(0.57+0.40*h) : 0.85-2.3*d2;
+            const double opacity = (0.26-1.20*d2)/(0.57+0.40*h);
             if (opacity > 0) s.rgb = mix(s.rgb,0x0b1825,opacity);
         }
     }
-    if (aerial && p.z > 0.36) {
+    if (p.z > 0.36) {
         for (double z = 0.04; z < p.z-0.09; z += 0.13)
             r.cylinder({p.x,p.y,z},0.015,0.025,0x037570,{},1,8);
         r.cylinder({p.x,p.y,0.012},0.085,0,0x037570);
@@ -331,19 +273,19 @@ void shadow(Raster& r, Vec3 p, bool aerial) {
 } // namespace
 
 Renderer::Renderer(const Scene& scene) : background(width*height), pixels(width*height) {
-    if (!scene.indoor.spaces.empty()) fitIndoor(raster,scene.indoor);
+    fitIndoor(raster,scene.indoor);
     ground(raster,scene);
     raster.resolve(background.data(), 0, 0, width, height);
 }
 
 void Renderer::indoorViews(const Scene& scene) {
     const auto panel = expanded ? overview : inset;
-    const int tick = scene.network ? scene.network->host().previewTick() : -1;
+    const int tick = scene.network.host().previewTick();
     // The flight keeps its normal frame rate. Refit and rasterize only
     // when the host has fused more data, at most four times per second.
     if (scanPixels.size() != std::size_t(panel.w*panel.h) || tick < scanTick ||
         scene.ticks < refreshTick || (tick != scanTick && scene.ticks-refreshTick >= Scene::hz/4)) {
-        const auto model = tick < 0 ? std::vector<Gaussian>{} : scene.network->host().preview();
+        const auto model = scene.network.host().preview();
         SplatViewer::preview(scanPixels,panel.w,panel.h,model,showPoints);
         scanCount = model.size();
         scanTick = tick;
@@ -364,70 +306,37 @@ void Renderer::indoorViews(const Scene& scene) {
         std::copy_n(scanPixels.data()+y*panel.w,panel.w,pixels.data()+(panel.y+y)*width+panel.x);
 }
 
-// The camera and scenery never move. Save and restore only the patches
-// containing robots and their shadows, even when the patches overlap.
-const Color* Renderer::frame(const Scene& scene, const Scene* healthy) {
-    struct Patch { int l,t,r,b; };
-    auto patch = [&](Vec3 p) {
-        Vec3 hi = raster.project(p);
-        p.z = 0;
-        Vec3 lo = raster.project(p);
-        return Patch{std::clamp(int(hi.x/2)-64, 0, width),
-                     std::clamp(int(std::min(hi.y,lo.y)/2)-64, 0, height),
-                     std::clamp(int(lo.x/2)+74, 0, width),
-                     std::clamp(int(std::max(hi.y,lo.y)/2)+64, 0, height)};
-    };
-    // Suppress the reference near coincidence (about one screen pixel).
-    const bool ghostCar = scene.hasRover() && healthy && healthy->hasRover() &&
-                          length(healthy->car().position - scene.car().position) > 0.02;
-    const bool ghostDrone = healthy && length(healthy->drone().position - scene.drone().position) > 0.02;
-    Patch areas[] = {scene.hasRover() ? patch(scene.car().position) : Patch{}, patch(scene.drone().position),
-                     ghostCar ? patch(healthy->car().position) : Patch{},
-                     ghostDrone ? patch(healthy->drone().position) : Patch{}};
+// The scenery never moves. Save and restore just the raster patch
+// containing the drone and its shadow.
+const Color* Renderer::frame(const Scene& scene) {
+    const auto& drone = scene.drone();
+    const auto p = drone.position;
+    const Vec3 hi = raster.project(p), lo = raster.project({p.x,p.y,0});
+    const int left = std::clamp(int(hi.x/2)-64, 0, width);
+    const int top = std::clamp(int(std::min(hi.y,lo.y)/2)-64, 0, height);
+    const int right = std::clamp(int(lo.x/2)+74, 0, width);
+    const int bottom = std::clamp(int(std::max(hi.y,lo.y)/2)+64, 0, height);
     auto rows = [&](auto visit) {
-        for (auto a : areas)
-            for (int y = 2*a.t; y < 2*a.b; ++y)
-                visit(raster.samples.data() + y*pitch + 2*a.l, 2*(a.r-a.l));
+        for (int y = 2*top; y < 2*bottom; ++y)
+            visit(raster.samples.data() + y*pitch + 2*left, 2*(right-left));
     };
     pixels = background;
     saved.clear();
     rows([&](Sample* row, int n) { saved.insert(saved.end(),row,row+n); });
-    if (ghostCar || ghostDrone) {
-        if (ghostCar) drawRover(raster,healthy->car(),healthy->rover->outputs);
-        if (ghostDrone) drawDrone(raster,healthy->drone(),healthy->quad.outputs);
-        // Tint only visible reference geometry. Restoring depth prevents double
-        // blending on overlaps and keeps the real robots in the foreground.
-        auto base = saved.begin();
-        rows([&](Sample* row, int n) {
-            for (int i = 0; i < n; ++i, ++base) {
-                Sample& s = row[i];
-                if (s.depth <= base->depth) continue;
-                const auto value = std::max(s.rgb >> 16, (s.rgb >> 8) & 255);
-                const Color tint = mix(0x12194b, 0xd2e1ff, value/255.0);
-                s = {mix(base->rgb, tint, 0.68), base->depth};
-            }
-        });
-    }
-    if (scene.hasRover()) shadow(raster,scene.car().position,false);
-    shadow(raster,scene.drone().position,true);
-    const auto& p = scene.scenario;
-    const unsigned wheels = p && p->active(scene.ticks,p->roverStart) ? p->mask : 0;
-    const unsigned rotors = p && p->active(scene.ticks,p->quadStart) ? p->mask : 0;
-    if (scene.hasRover()) drawRover(raster,scene.car(),scene.rover->outputs,wheels);
-    drawDrone(raster,scene.drone(),scene.quad.outputs,rotors);
-    for (auto area : areas)
-        raster.resolve(pixels.data(), area.l, area.t, area.r, area.b);
+    shadow(raster,p);
+    drawDrone(raster,drone,scene.quad.outputs);
+    raster.resolve(pixels.data(),left,top,right,bottom);
     auto src = saved.begin();
     rows([&](Sample* row, int n) {
         std::copy_n(src,n,row);
         src += n;
     });
-    if (scene.scenario && scene.scenario->room) indoorViews(scene);
-    if (showGrid && scene.guided())
-        drawGrid(pixels.data(),scene.network->host(),expanded ? inset : overview);
-    else if (!scene.hasRover())
-        highlightDrone(pixels.data(),raster,scene.drone(),expanded ? inset : overview);
-    telemetry(pixels.data(),scene,expanded,scanCount,showGrid && scene.guided(),showPoints);
+
+    indoorViews(scene);
+    const auto plan = expanded ? inset : overview;
+    if (showGrid) drawGrid(pixels.data(),scene.network.host(),plan);
+    else highlightDrone(pixels.data(),raster,drone,plan);
+    telemetry(pixels.data(),scene,expanded,scanCount,showGrid,showPoints);
     return pixels.data();
 }
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "streams.hpp"
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -37,11 +36,6 @@ struct ObstacleMesh {
 
 // Supplied by the environment, independently of the robot's calibration.
 struct CameraAppearance {
-    // Optional 0xRRGGBB colors for obstacle zero's top, other bodies,
-    // and obstacle faces perpendicular to X, Y and Z respectively.
-    std::uint32_t (*floorPaint)(double x, double y) = nullptr;
-    std::uint32_t (*bodyColor)(std::size_t index) = nullptr;
-    std::function<std::array<std::uint32_t,3>(std::size_t index)> obstacleColors{};
     // Sample the visible face at a point relative to the obstacle center, in meters.
     using Texture = std::function<std::uint32_t(std::size_t index, int axis, sim::Vec3 point,
                                                 sim::Vec3 half, std::uint32_t color)>;

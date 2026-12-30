@@ -29,20 +29,14 @@ struct QuadPacket {
     std::optional<Sample<RgbFrame>> image;
 };
 
-// Only the host has the survey plan, state estimate and map. The passive
-// constructor reconstructs the room without controlling the aircraft.
+// Only the host has the survey plan, state estimate and map.
 class ScanNode {
 public:
-    explicit ScanNode(CameraMount lens);
-    ScanNode(CameraMount lens, SurveyStart opening, double minGain = defaultMinGain,
-             int cameraPeriod = framePeriod);
+    explicit ScanNode(CameraMount lens, double minGain = defaultMinGain, int cameraPeriod = framePeriod);
     std::optional<Sample<Motors>> receive(const QuadPacket& packet);
-    bool guided() const { return navigation.has_value(); }
     Estimate estimate() const { return scan.estimate(); }
     const TrackingStats& tracking() const { return scan.tracking(); }
-    Navigation::Occupancy occupancy(sim::Vec3 p) const {
-        return navigation ? navigation->occupancy(p) : Navigation::Occupancy::unknown;
-    }
+    Navigation::Occupancy occupancy(sim::Vec3 p) const { return navigation.occupancy(p); }
     const SurveyRoute& route() const { return survey; }
     int frames() const { return scan.frames(); }
     int score() const { return currentScore; }
@@ -56,9 +50,9 @@ private:
     RoomScan scan;
     MapFrame controlFrame;
     CameraMount lens;
-    int cameraPeriod = framePeriod;
+    int cameraPeriod;
     Discovery history;
-    std::optional<Navigation> navigation;
+    Navigation navigation;
     SurveyRoute survey;
     SurveySearch search;
     int currentScore = 0, lastMotion = -1;

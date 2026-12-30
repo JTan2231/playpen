@@ -11,7 +11,7 @@ using simulation::Scene;
 class Renderer {
 public:
     explicit Renderer(const Scene& scene);
-    const Color* frame(const Scene& scene, const Scene* healthy = nullptr);
+    const Color* frame(const Scene& scene);
     void swapViews() { expanded = !expanded; }
     void toggleMap() { showGrid = !showGrid; }
     void togglePoints() { showPoints = !showPoints; scanPixels.clear(); }

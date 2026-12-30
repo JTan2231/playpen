@@ -6,51 +6,36 @@ namespace simulation {
 using namespace robots;
 using namespace environments;
 
-Scene::Scene(const Scenario* preset) : Scene(setupFor(preset)) {}
+Scene::Scene(const Settings& settings)
+    : Scene(settings, apartmentMap(settings.trash, settings.sceneFile),
+            quadSensors(settings.cameraAngle, settings.noise)) {}
 
-Scene::Scene(const Setup& setup) : Scene(setup, setup.map()) {}
-
-Scene::Scene(const Setup& setup, Map map)
-    : indoor(std::move(map.indoor)), appearance(std::move(map.appearance)),
-      quad(setup.quad.build(appearance)), scenario(setup.scenario), visited(indoor.spaces.size()) {
-    if (setup.network) network.emplace(setup.network());
+Scene::Scene(const Settings& settings, Map map, const SensorConfig& sensors)
+    : settings(settings), indoor(std::move(map.indoor)), appearance(std::move(map.appearance)),
+      quad(makeGuidedQuadcopter(sensors, appearance, settings.actuatorNoise)),
+      network(settings.wifi, ScanNode(sensors.lens, settings.minGain, sensors.cameraPeriod), sensors.imuPeriod),
+      visited(indoor.spaces.size()) {
     world.obstacles = std::move(map.obstacles);
-    if (setup.rover) {
-        rover.emplace(setup.rover->build(appearance));
-        world.bodies.push_back(rover->outputs.chassis(setup.rover->position));
-    }
-    auto start = setup.quad.position;
-    if (!indoor.spaces.empty()) start += indoor.launchPad-roomPad;
-    world.bodies.push_back(quad.outputs.chassis(start));
+    world.bodies.push_back(quad.outputs.chassis(indoor.launchPad + localStart));
     recordVisit();
     sampleSensors();
 }
 
 void Scene::sampleSensors() {
-    if (rover) rover->sample(world, 0, ticks, scenario ? scenario->sensors(ticks, scenario->roverStart)
-                                                      : SensorFault::none);
-    quad.sample(world, quadIndex(), ticks, scenario ? scenario->sensors(ticks, scenario->quadStart)
-                                                   : SensorFault::none);
-    if (network) {
-        network->step(ticks,quad.sensors.latest(imu),quad.sensors.latest(camera));
-        if (const auto& command = network->command()) quad.nodes.motors = command->value;
-    }
+    quad.sample(world, 0, ticks);
+    network.step(ticks, quad.sensors.latest(imu), quad.sensors.latest(camera));
+    if (const auto& command = network.command()) quad.motors = command->value;
 }
 
 void Scene::step() {
-    if (rover) rover->apply(world, 0, scenario ? scenario->motors(ticks, scenario->roverStart)
-                                               : MotorFault{});
-    quad.apply(world, quadIndex(), scenario ? scenario->motors(ticks, scenario->quadStart)
-                                           : MotorFault{});
+    quad.apply(world, 0);
     world.step(dt);
     ++ticks;
     sampleSensors();
-
-    // Observer telemetry is never passed to the pilot or the scan host.
-    if (rover) distance = rover->nodes.plan.progress(distance, car().localToWorld({-Rover::axle,0,0}));
     recordVisit();
 }
 
+// Observer telemetry is never passed to the host.
 void Scene::recordVisit() {
     for (std::size_t i = 0; i < indoor.spaces.size(); ++i) {
         const auto& s = indoor.spaces[i];

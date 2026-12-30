@@ -1,11 +1,13 @@
 #include "../simulation/scene.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -36,8 +38,8 @@ void downsample(const RgbFrame& image, std::uint8_t* out) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    const bool tour = argc > 2 && !std::strcmp(argv[2],"--tour");
-    const int next = tour ? 3 : 2;
+    const bool full = argc > 2 && !std::strcmp(argv[2],"--full");
+    const int next = full ? 3 : 2;
     unsigned trash = 0;
     if (argc == next+2 && !std::strcmp(argv[next],"--trash")) {
         const char* value = argv[next+1];
@@ -48,16 +50,13 @@ int main(int argc, char** argv) try {
             return 1;
         }
     } else if (argc != next) {
-        std::fprintf(stderr,"Usage: %s output.rgb [--tour] [--trash 0-100]\n",argv[0]);
+        std::fprintf(stderr,"Usage: %s output.rgb [--full] [--trash 0-100]\n",argv[0]);
         return 1;
     }
-    // Match --scenario apartment --tour. Capture every third quad camera
-    // sample after takeoff and skip the network and reconstruction.
-    auto apartment = *simulation::findScenario("apartment");
-    apartment.room->guided = false;
-    apartment.room->cameraAngle = 40;
-    if (argc == next+2) apartment.room->trash.all = trash;
-    simulation::Scene scene(simulation::setupFor(&apartment, true));
+    simulation::Settings settings;
+    settings.cameraAngle = 40; // Match the camera calibration used by map-slamformer.
+    if (argc == next+2) settings.trash.all = trash;
+    simulation::Scene scene(settings);
     std::ofstream file(argv[1], std::ios::binary);
     if (!file) {
         std::perror(argv[1]);
@@ -66,23 +65,35 @@ int main(int argc, char** argv) try {
     const auto& layout = scene.indoor;
     std::printf("Scattered trash covers %.4f of %.4f m² of usable flat surfaces (%.2f%%)\n",
                 layout.trashArea,layout.flatArea,layout.flatArea ? 100*layout.trashArea/layout.flatArea : 0);
-    constexpr int first = 2*robots::tickRate, stride = 3*robots::framePeriod;
-    // The short benchmark stops at the bedroom. For mapping, keep recording
-    // through the bathroom and the return to the living room before landing.
-    const int count = tour ? 1 + (21*robots::tickRate - first)/stride : 48;
+    constexpr int first = 2*robots::tickRate;
     static_assert(first%robots::framePeriod == 0);
+    int stride = 3*robots::framePeriod;
+    // The benchmark uses the first 48 samples. For a full survey, keep
+    // evenly spaced frames through the return without growing the model's
+    // cache beyond the original 96 frames. The host decides when to land.
+    constexpr int capacity = 96;
+    std::vector<std::array<std::uint8_t,width*height*3>> frames;
+    frames.reserve(capacity);
+    while (scene.ticks < scene.network.host().route().descentTick()) {
+        scene.step();
+        if (scene.ticks < first || (scene.ticks-first)%stride) continue;
+        if (frames.size() == capacity) {
+            for (int i = 1; i < capacity/2; ++i) frames[i] = frames[2*i];
+            frames.resize(capacity/2);
+            stride *= 2;
+        }
+        downsample(scene.quad.sensors.latest(robots::camera).value,frames.emplace_back().data());
+        if (!full && frames.size() == 48) break;
+    }
 
     // 32-byte header followed by tight top-left RGB8 frames. Frame n was
     // captured at (first + n*stride) / tickRate seconds.
     file.write("RGB8v1\0",8);
+    const int count = static_cast<int>(frames.size());
     for (std::uint32_t v : {width, height, count, robots::tickRate, first, stride})
         for (int b = 0; b < 32; b += 8) file.put(static_cast<char>(v >> b));
-    std::uint8_t rgb[width*height*3];
-    for (int n = 0; n < count && file; ++n) {
-        while (scene.ticks < first + n*stride) scene.step();
-        downsample(scene.quad.sensors.latest(robots::camera).value, rgb);
-        file.write(reinterpret_cast<const char*>(rgb), sizeof rgb);
-    }
+    for (const auto& frame : frames)
+        file.write(reinterpret_cast<const char*>(frame.data()),frame.size());
     file.close();
     if (!file) {
         std::fprintf(stderr,"Failed to write %s\n",argv[1]);
