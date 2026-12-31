@@ -15,7 +15,7 @@ Press **Q** or **Escape** in the window, or **Ctrl+C** in the terminal. The disp
 | Command | Result |
 | --- | --- |
 | `make` | Build `./playpen` |
-| `make apartment` | Turn 360° above the living room pad, explore the furnished apartment and fly home |
+| `make apartment` | Explore the furnished apartment and fly home |
 | `./playpen --once` | Play one cycle and exit |
 | `./playpen --terminal` | Force the lower-resolution ANSI true-color view |
 | `./playpen --frame 10 > shot.ppm` | Render the scene at 10 seconds to a binary PPM |

@@ -1,0 +1,6 @@
+name: travel_bag
+parts:
+  - {name: base, shape: box, position: [0, 0, 0], size: [0.34, 0.5, 0.17], color: "#63383e"}
+  - {name: zip, shape: box, position: [0, 0, 0.17], size: [0.32, 0.46, 0.02], color: "#30262b"}
+  - {name: pocket, shape: box, position: [0, -0.03, 0.19], size: [0.29, 0.36, 0.08], color: "#83494c"}
+  - {name: handle, shape: box, position: [0, 0.05, 0.27], size: [0.32, 0.055, 0.03], color: "#333038"}

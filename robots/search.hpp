@@ -12,16 +12,16 @@ namespace robots {
 class SurveySearch {
 public:
     // Compare equal numbers of investigations. Long approaches should
-    // not reduce the rate, even when they span several flight passes.
-    static constexpr int groupSize = passTicks/legTicks;
+    // not reduce the rate, even when they span several flight legs.
+    static constexpr int groupSize = 6;
     struct Gain {
         int candidates = 0, visits = 0;
         double rate() const { return visits ? double(candidates)/visits : 0; }
     };
-    enum class Stop { none, diminishing, exhausted };
+    enum class Stop { none, diminishing, exhausted, reserve };
 
     explicit SurveySearch(double minGain = defaultMinGain) : minGain(minGain) {}
-    std::optional<Viewpoint> nextView(Viewpoint start, const CameraMount& lens,
+    std::optional<Viewpoint> nextView(int tick, Viewpoint start, const CameraMount& lens,
                                       const Navigation& map, const Discovery& discovery);
     Stop reason() const { return stop; }
     const std::vector<Gain>& history() const { return groups; }
@@ -32,11 +32,12 @@ public:
 
 private:
     struct Candidate {
-        sim::Vec3 opening;
+        sim::Vec3 opening, direction;
         std::optional<Navigation::Route> route{};
         std::vector<sim::Vec3> approach{};
         std::optional<sim::Vec3> inspected{}; // Actual edge at arrival, if visited.
         int generated = 0;
+        bool shifted = false;
     };
     std::vector<Candidate> candidates;
     int target = -1, pending = 0, added = 0;

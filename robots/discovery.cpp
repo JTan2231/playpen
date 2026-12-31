@@ -51,6 +51,19 @@ int Discovery::score(Vec3 origin, Quat view) const {
     });
 }
 
+double Discovery::novelty(Vec3 origin, Quat view, double radius) const {
+    const auto direction = view.rotate({1,0,0});
+    double nearest = radius;
+    int repeats = 0;
+    for (const auto& look : looks) {
+        const double distance = length(origin-look.origin);
+        nearest = std::min(nearest,distance);
+        if (distance < radius && dot(direction,look.direction) > 0.9) ++repeats;
+    }
+    // Reward a new area, while allowing a fresh look from a familiar spot.
+    return std::max(1.,nearest*nearest)/(1+repeats);
+}
+
 double Discovery::utility(Vec3 origin, Quat view) const {
     double gain = score(origin,view);
     if (looks.empty()) return gain;

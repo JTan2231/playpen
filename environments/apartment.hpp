@@ -8,7 +8,7 @@ namespace environments::apartment {
 using robots::Color;
 
 // Surface paint and the area available for clutter are independent.
-enum class Detail { plain, monitor, keyboard, piano, burners, basin, bowl };
+enum class Detail { plain, monitor, keyboard, piano, burners, basin, bowl, quilt, grille, walnut };
 enum class Support { none, top, rim };
 constexpr double basinWidth = 0.81, basinDepth = 0.7;
 struct Finish {
@@ -17,16 +17,21 @@ struct Finish {
     Support support = Support::none;
 };
 
-enum class DecorationPaint { rug, runner, mirror, window, landscape, calendar, planet, sailboat };
+enum class DecorationPaint {
+    rug, runner, mirror, window, landscape, calendar, planet, sailboat,
+    entryDoor, abstract, curtains, television, litMirror
+};
 struct Decoration {
     DecorationPaint paint;
     int axis, sign; // Outward wall normal, or axis 2 for the floor.
     double x, y, width, height;
 };
 
-enum class WallPaint { wallpaper, paneling, tiles };
+enum class FloorPaint { wood, paleOak, tiles, hexTiles };
+enum class WallPaint { wallpaper, paneling, tiles, warmGray, stoneTiles };
 struct RoomPaint {
-    double tileSize = 0; // Zero selects floorboards.
+    FloorPaint floor = FloorPaint::wood;
+    double tileSize = 0.6;
     WallPaint walls = WallPaint::wallpaper;
     std::vector<Decoration> decorations;
 };

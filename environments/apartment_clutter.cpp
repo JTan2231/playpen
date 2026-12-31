@@ -354,12 +354,16 @@ struct Piles {
                 if (std::abs(delta.x) >= floor.half.x || std::abs(delta.y) >= floor.half.y) continue;
                 const auto support = finishes[i-layout.firstBox].support;
                 if (support == Support::none || box.center.z+box.half.z >= maxClutterHeight) continue;
-                surfaces.push_back({box.center-box.half,box.center+box.half});
-                if (support == Support::rim)
-                    subtractFootprint(surfaces,box.center,{box.half.x*basinWidth,box.half.y*basinDepth,1});
+                const auto half = box.bounds();
+                surfaces.push_back({box.center-half,box.center+half});
+                if (support == Support::rim) {
+                    auto basin = box;
+                    basin.half = {box.half.x*basinWidth,box.half.y*basinDepth,1};
+                    subtractFootprint(surfaces,box.center,basin.bounds());
+                }
             }
             subtractFootprint(surfaces,layout.launchPad,{1,1,maxClutterHeight});
-            for (const auto& box : footprints) subtractFootprint(surfaces,box.center,box.half);
+            for (const auto& box : footprints) subtractFootprint(surfaces,box.center,box.bounds());
 
             double available = 0;
             for (const auto& s : surfaces) available += s.area();

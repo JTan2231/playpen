@@ -1,0 +1,10 @@
+name: hotel_vanity
+parts:
+  - {name: cabinet, shape: box, position: [0, 0.03, 0], size: [1.26, 0.5, 0.84], color: "#795442"}
+  - {name: left_counter, shape: box, position: [-0.525, 0, 0.84], size: [0.27, 0.56, 0.06], color: "#fffdf8", supports_clutter: top}
+  - {name: sink, shape: box, position: [0, 0, 0.84], size: [0.78, 0.56, 0.06], color: "#fffdf8", paint: basin, supports_clutter: rim}
+  - {name: right_counter, shape: box, position: [0.525, 0, 0.84], size: [0.27, 0.56, 0.06], color: "#fffdf8", supports_clutter: top}
+  - {name: faucet, shape: box, position: [0, 0.23, 0.9], size: [0.06, 0.06, 0.12], color: "#929ba0"}
+  - {name: spout, shape: box, position: [0, 0.17, 1.02], size: [0.06, 0.18, 0.04], color: "#c4cace"}
+  - {name: soap, shape: box, position: [0.18, 0.23, 0.9], size: [0.08, 0.06, 0.16], color: "#e7a0a6"}
+  - {name: washcloth, shape: box, position: [-0.51, 0.1, 0.9], size: [0.22, 0.26, 0.05], color: "#edece6"}

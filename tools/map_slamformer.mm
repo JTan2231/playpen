@@ -38,8 +38,7 @@ std::vector<Gaussian> cloud(const Recording& stream, const std::vector<Predictio
     for (const auto& f : frames)
         up -= std::cos(tilt)*poseColumn(f,1) + std::sin(tilt)*poseColumn(f,2);
     up = normalized(up);
-    // The survey starts with a turn over the pad. Align +X with the
-    // initial camera heading, which is defined even without translation.
+    // Align +X with the initial camera heading.
     const Vec3 forward = normalized(cross(up,poseColumn(frames.front(),2)));
     const Vec3 right = cross(forward,up);
 

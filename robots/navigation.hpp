@@ -26,6 +26,7 @@ public:
     void view(sim::Vec3 origin, sim::Quat rotation, const RgbFrame& image);
     bool advances(sim::Vec3 point, sim::Vec3 direction) const;
     int extraClearance(sim::Vec3 point) const; // In cells, capped at margin.
+    std::optional<sim::Vec3> firstStep(sim::Vec3 start) const;
     bool clear(sim::Vec3 a, sim::Vec3 b) const;
     struct Route {
         sim::Vec3 step, goal, direction;
@@ -60,7 +61,7 @@ private:
     int lastTick = -1;
     void project(const Gaussian& g, int views, int change);
     void trace(sim::Vec3 origin, sim::Vec3 hit, std::vector<int>& touched, bool ground = false);
-    bool fits(int index) const;
+    bool fits(int index, bool allowUnknown = false) const;
     int frontier(int index, int step) const;
 };
 

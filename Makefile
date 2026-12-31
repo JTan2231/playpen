@@ -18,7 +18,7 @@ GRAPHICS += build/graphics/window_macos.o
 LDLIBS += -framework AppKit -framework CoreGraphics
 endif
 
-.PHONY: all run apartment bench clean
+.PHONY: all run apartment hotel bench clean
 all: playpen
 
 playpen: $(DEMO)
@@ -37,8 +37,8 @@ build/%.o: %.mm
 run: playpen
 	./playpen
 
-apartment: playpen
-	./playpen --once
+apartment hotel: playpen
+	./playpen --scenario $@ --once
 
 RUNS ?= 1
 bench: playpen

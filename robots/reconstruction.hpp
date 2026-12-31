@@ -46,17 +46,18 @@ private:
         sim::Quat rotation;
         int tick;
         RgbFrame image;
+        bool keyframe;
     };
     CameraMount lens;
     VisualOdometry vio;
     MapFrame frame;
     int frameCount = 0;
-    std::deque<Exposure> views;
+    std::deque<Exposure> keyframes, closeups;
     // Tracking, navigation, discovery and the preview share the online
     // map. Keep a finer, more selective reconstruction for final display.
     GaussianMap live{0.07,2}, model{0.035,3};
 
-    Keyframe reconstruct();
+    Keyframe reconstruct(const std::deque<Exposure>& views);
 };
 
 } // namespace robots

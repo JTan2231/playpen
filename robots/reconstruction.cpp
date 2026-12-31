@@ -88,11 +88,20 @@ struct Support {
         }
     }
 
-    bool sees(Vec3 ray, double inverse, Color color) const {
+    int difference(Vec3 ray, double inverse, Color color) const {
         const Vec3 p = project(rotation.inverseRotate(ray)) + inverse*b;
-        if (p.x <= 0) return false;
+        if (p.x <= 0) return 256;
         const double u = p.y/p.x, v = p.z/p.x;
-        return u >= 0 && u < w && v >= 0 && v < h && image.pixel(int(u),int(v)) == color;
+        if (!(u >= 0 && u < w && v >= 0 && v < h)) return 256;
+        const Color other = image.pixel(int(u),int(v));
+        int error = 0;
+        for (int shift : {0,8,16})
+            error = std::max(error,std::abs(int((other>>shift)&255)-int((color>>shift)&255)));
+        return error;
+    }
+
+    bool sees(Vec3 ray, double inverse, Color color) const {
+        return difference(ray,inverse,color) == 0;
     }
 };
 
@@ -191,16 +200,27 @@ std::optional<RoomScan::Keyframe> RoomScan::read(const Sample<ImuReading>& motio
     const Vec3 origin = local.position + local.orientation.rotate(lens.offset);
     // Reuse the corrected poses for triangulation. A common position
     // correction must never look like a baseline between two exposures.
-    for (auto& view : views) vio.refine(view.tick,view.origin,view.rotation);
-    if (!views.empty() && length(origin-views.back().origin) < 0.16) return std::nullopt;
-    views.push_back({origin,local.orientation*lens.rotation,image->tick,image->value});
-    if (views.size() < 5) return std::nullopt;
-    auto result = reconstruct();
-    views.pop_front();
+    for (auto& view : keyframes) vio.refine(view.tick,view.origin,view.rotation);
+    for (auto& view : closeups) vio.refine(view.tick,view.origin,view.rotation);
+    // Reserve wider baselines for tracking. In between, shorter baselines
+    // can keep nearby surfaces in frame for the final reconstruction.
+    const bool key = keyframes.empty() || length(origin-keyframes.back().origin) >= 0.10;
+    if (closeups.empty() || length(origin-closeups.back().origin) >= 0.05) {
+        closeups.push_back({origin,local.orientation*lens.rotation,image->tick,image->value,key});
+        if (closeups.size() == 5) {
+            if (!closeups[2].keyframe) reconstruct(closeups);
+            closeups.pop_front();
+        }
+    }
+    if (!key) return std::nullopt;
+    keyframes.push_back({origin,local.orientation*lens.rotation,image->tick,image->value,true});
+    if (keyframes.size() < 5) return std::nullopt;
+    auto result = reconstruct(keyframes);
+    keyframes.pop_front();
     return result;
 }
 
-RoomScan::Keyframe RoomScan::reconstruct() {
+RoomScan::Keyframe RoomScan::reconstruct(const std::deque<Exposure>& views) {
     const auto& ref = views[2];
     const auto& image = ref.image;
     const Rays ray(ref.rotation);
@@ -212,6 +232,7 @@ RoomScan::Keyframe RoomScan::reconstruct() {
     const Quat predicted = frame.rotation();
     const Vec3 origin = predicted.rotate(ref.origin) + frame.offset;
     std::vector<Observation> observations;
+    std::vector<Observation> detail;
 
     // Group neighboring equal pixels in this exposure only. A fitted
     // boundary lets untextured interiors contribute depth observations.
@@ -245,17 +266,22 @@ RoomScan::Keyframe RoomScan::reconstruct() {
         }
         if (region.size() < 48 || edges.size() < 12) continue;
 
-        matches.clear();
         const int count = std::min<int>(32,edges.size());
-        for (int i = 0; i < count; ++i) {
-            const Edge& edge = edges[i*edges.size()/count];
-            const Vec3 r = ray(edge.x,edge.y);
-            left.match(r,color,edge.outside,before);
-            if (before.empty()) continue;
-            right.match(r,color,edge.outside,after);
-            triangulate(r,before,after,matches);
-        }
-        const Vec3 plane = fit(matches,std::max(6,count/4));
+        auto estimate = [&](const Support& a, const Support& b) {
+            matches.clear();
+            for (int i = 0; i < count; ++i) {
+                const Edge& edge = edges[i*edges.size()/count];
+                const Vec3 r = ray(edge.x,edge.y);
+                a.match(r,color,edge.outside,before);
+                if (before.empty()) continue;
+                b.match(r,color,edge.outside,after);
+                triangulate(r,before,after,matches);
+            }
+            return fit(matches,std::max(6,count/4));
+        };
+        Vec3 plane = estimate(left,right);
+        const bool shortBaseline = dot(plane,plane) == 0;
+        if (shortBaseline) plane = estimate(beforeRef,afterRef);
         const Vec3 normal = -normalized(plane);
         if (dot(normal,normal) == 0) continue;
         // Repeated textures can agree at both endpoints at the wrong
@@ -275,17 +301,23 @@ RoomScan::Keyframe RoomScan::reconstruct() {
             const Vec3 r = ray(x,y);
             const double d = dot(plane,r), incidence = -dot(normal,r);
             if (!(d > 0 && incidence >= 0.1)) continue;
-            if (!left.sees(r,d,color) || !right.sees(r,d,color)) continue;
+            if ((shortBaseline || !ref.keyframe) && d < 1./3) continue;
+            if (shortBaseline && !left.sees(r,d,color) && !right.sees(r,d,color)) continue;
+            const bool full = !shortBaseline && left.sees(r,d,color) && right.sees(r,d,color);
+            // Near the edge of a frame, the full baseline can lose part
+            // of a supported plane. Keep the inner pair for display only.
+            if (!full && (!beforeRef.sees(r,d,color) || !afterRef.sees(r,d,color))) continue;
             const SurfacePoint sample{origin + predicted.rotate(r)/d,predicted.rotate(normal)};
             const double step = 2/(Camera::focal*d);
-            observations.push_back({sample,color,step*step/incidence,x%4 == 0 && y%4 == 0});
+            const bool coarse = ref.keyframe && full && x%4 == 0 && y%4 == 0;
+            (full ? observations : detail).push_back({sample,color,step*step/incidence,coarse});
         }
     }
 
     // Register against earlier keyframes only. Correct the buffered
     // reference and current odometry by the same rigid motion. The map,
     // flown path and home coordinates stay anchored to launch.
-    Correction correction = live.align(origin,observations);
+    Correction correction = ref.keyframe ? live.align(origin,observations) : Correction{};
     // The launch floor defines zero height. Use the median of nearly
     // horizontal samples near that plane to limit vertical drift.
     std::vector<double> heights;
@@ -301,14 +333,62 @@ RoomScan::Keyframe RoomScan::reconstruct() {
     }
     const Quat turn = Quat::axisAngle({0,0,1},correction.yaw);
     Keyframe result{ref.tick,origin+correction.shift,turn*predicted*ref.rotation,{}};
-    frame.offset = result.origin + turn.rotate(frame.offset-origin);
-    frame.yaw += correction.yaw;
+    if (ref.keyframe) {
+        frame.offset = result.origin + turn.rotate(frame.offset-origin);
+        frame.yaw += correction.yaw;
+    }
 
-    for (const auto& obs : observations) {
-        const SurfacePoint sample{result.origin + turn.rotate(obs.surface.point-origin),
-                                  turn.rotate(obs.surface.normal)};
-        model.observe(ref.tick,sample,obs.color,obs.area);
+    auto fuse = [&](const Observation& obs) {
+        SurfacePoint sample{result.origin + turn.rotate(obs.surface.point-origin),
+                            turn.rotate(obs.surface.normal)};
         if (obs.coarse) live.observe(ref.tick,sample,obs.color,4*obs.area,&result.changes);
+        // Fuse nearly coplanar floor returns along their original rays.
+        if (sample.normal.z > 0.97 && std::abs(sample.point.z) < 0.18 && result.origin.z > 0.5) {
+            const Vec3 delta = sample.point-result.origin;
+            sample.point = result.origin - (result.origin.z/delta.z)*delta;
+            sample.normal = {0,0,1};
+        }
+        model.observe(ref.tick,sample,obs.color,obs.area);
+    };
+    for (const auto& obs : observations) fuse(obs);
+    for (const auto& obs : detail) fuse(obs);
+
+    // Grain can split a floor into regions too small for a plane fit.
+    // Check small patches against the launch plane. At the bottom edge
+    // of the image, only the earlier or later pair may see the floor.
+    // Keep this extra texture out of the flight map.
+    if (result.origin.z > 0.5) {
+        for (int y = 0; y < h; y += 4) for (int x = 0; x < w; x += 4) {
+            const Vec3 r = ray(x,y);
+            if (r.z > -0.3) continue;
+            const double inverse = -r.z/result.origin.z;
+            const Color color = image.pixel(x,y);
+            const auto supportsFloor = [&](const Support& other) {
+                if (other.difference(r,inverse,color) > 6) return false;
+                // The patch must fit better here than at either alternative
+                // depth. A pixel outside the image cannot distinguish them.
+                int error = 0, nearError = 0, farError = 0;
+                for (int u = std::max(0,x-8); u <= std::min(x+8,w-1); u += 4) {
+                    const Vec3 v = ray(u,y);
+                    const double d = -v.z/result.origin.z;
+                    const Color c = image.pixel(u,y);
+                    error += other.difference(v,d,c);
+                    if (error > 16) return false;
+                    const int a = other.difference(v,d*1.2,c), b = other.difference(v,d*0.8,c);
+                    if (a == 256 || b == 256) return false;
+                    nearError += std::min(24,a);
+                    farError += std::min(24,b);
+                }
+                return std::min(nearError,farError) >= error+12;
+            };
+            int supportCount = 0;
+            for (const Support* other : {&left,&right,&beforeRef,&afterRef})
+                if (supportsFloor(*other) && ++supportCount == 2) break;
+            if (supportCount < 2) continue;
+            const Vec3 point = result.origin + (turn*predicted).rotate(r)/inverse;
+            const double step = 4/(Camera::focal*inverse);
+            model.observe(ref.tick,{point,{0,0,1}},color,step*step/(-r.z));
+        }
     }
     return result;
 }

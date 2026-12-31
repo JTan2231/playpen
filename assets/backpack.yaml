@@ -1,0 +1,5 @@
+name: backpack
+parts:
+  - {name: pack, shape: box, position: [0, 0, 0], size: [0.31, 0.18, 0.42], color: "#26262f"}
+  - {name: pouch, shape: box, position: [0, -0.135, 0.03], size: [0.27, 0.09, 0.2], color: "#343443"}
+  - {name: strap, shape: box, position: [0, 0, 0.42], size: [0.11, 0.04, 0.04], color: "#1c1c24"}

@@ -47,13 +47,34 @@ void SurveyRoute::planReturn(int tick, std::optional<Vec3> position, const Navig
     }
 }
 
-// Commit to one destination per leg. A missing or obstructed destination
-// ends the survey and starts the return before the scheduled descent.
+// Commit to one destination per leg, starting with a level move after takeoff.
 void SurveyRoute::nextLeg(int tick, std::optional<Vec3> position, std::optional<Viewpoint> goal,
                           const Navigation& map, int cameraPeriod) {
     if (!legDue(tick)) return;
     from = to;
-    if (returnStart < 0 && position && goal) {
+    auto depart = [&](Viewpoint destination) {
+        ++legs;
+        departure = boundary;
+        to = destination;
+        // Short legs need less time. Scale with sqrt(distance) to bound
+        // acceleration, and finish on a camera exposure.
+        const double travel = std::sqrt(length(to.position-from.position)/maxStep);
+        const double turn = std::abs(to.yaw-from.yaw)/maxTurn;
+        const double duration = legTicks*std::max({0.5,travel,turn});
+        boundary += int(std::ceil(duration/cameraPeriod))*cameraPeriod;
+    };
+    if (!legs && returnStart < 0 && position) {
+        if (const auto step = map.firstStep(*position)) {
+            from.position = *position;
+            depart({*step,from.yaw});
+            return;
+        }
+        blocked = true;
+        if (length(*position-from.position) == 0) {
+            finished = true;
+            return;
+        }
+    } else if (returnStart < 0 && position && goal) {
         Vec3 p = goal->position;
         const Vec3 step = p-from.position;
         const double distance = length(step);
@@ -63,47 +84,29 @@ void SurveyRoute::nextLeg(int tick, std::optional<Vec3> position, std::optional<
         // from the observed position as well as the commanded waypoint.
         if (std::isfinite(turn) && std::isfinite(distance) && (distance > 0 || turn != 0) &&
             map.clear(from.position,p) && map.clear(*position,p)) {
-            if (boundary == descentTick()) ++passes;
-            departure = boundary;
-            to = {p,from.yaw + std::clamp(turn,-maxTurn,maxTurn)};
-            boundary += legTicks;
+            depart({p,from.yaw + std::clamp(turn,-maxTurn,maxTurn)});
             return;
         }
         blocked = true;
     }
 
-    if (passes == 1 && position && length(*position-from.position) == 0) finished = true;
-    else planReturn(tick,position,map,cameraPeriod);
+    planReturn(tick,position,map,cameraPeriod);
 }
 
 std::optional<Target> SurveyRoute::target(int tick) const {
     constexpr Vec3 hover{0,0,surveyAltitude};
-    if (tick < panoramaStart) {
+    if (tick < takeoffEnd) {
         constexpr double takeoff = 0.4;
         const double t = double(tick)/tickRate;
         if (t < takeoff) return std::nullopt;
-        return transit(t, {takeoff,localStart,0}, {double(panoramaStart)/tickRate,hover,0});
-    }
-    if (tick < panoramaEnd) {
-        const int elapsed = tick-panoramaStart;
-        const auto turn = transit(double(elapsed)/tickRate, {0,hover,0},
-                                  {double(passTicks)/tickRate,hover,2*pi});
-        // Yaw alone provides almost no parallax. Vary height within the
-        // launch column so each bearing can be reconstructed in depth.
-        constexpr Vec3 low{0,0,surveyAltitude-0.9};
-        const bool down = (elapsed/legTicks)%2 == 0;
-        const auto lift = transit(double(elapsed%legTicks)/tickRate,
-                                  {0,down ? hover : low,0},
-                                  {double(legTicks)/tickRate,down ? low : hover,0});
-        return Target{lift.position,lift.velocity,lift.acceleration,turn.yaw,turn.yawRate};
+        return transit(t, {takeoff,localStart,0}, {double(takeoffEnd)/tickRate,hover,0});
     }
     if (holding) return Target{from.position,{},{},from.yaw,0};
     if (tick >= descentTick()) {
-        // Exclude the variable exploration and return time from the landing clock.
-        constexpr double start = double(panoramaEnd)/tickRate, shutdown = start + 2.8;
-        const double t = double(tick-descentTick()+panoramaEnd)/tickRate;
-        if (t >= shutdown) return std::nullopt;
-        return transit(t, {start,hover,2*pi}, {shutdown,localStart,2*pi});
+        constexpr double duration = double(landingTicks)/tickRate;
+        const double t = double(tick-descentTick())/tickRate;
+        if (t >= duration) return std::nullopt;
+        return transit(t, {0,hover,0}, {duration,localStart,0});
     }
 
     return transit(double(tick-departure)/tickRate, {0,from.position,from.yaw},

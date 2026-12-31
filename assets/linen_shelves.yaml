@@ -1,0 +1,11 @@
+name: linen_shelves
+parts:
+  - {name: back, shape: box, position: [0, 0.26, 0], size: [0.52, 0.04, 2.3], color: "#433027"}
+  - {name: left, shape: box, position: [-0.24, -0.02, 0], size: [0.04, 0.52, 2.3], color: "#654a39"}
+  - {name: right, shape: box, position: [0.24, -0.02, 0], size: [0.04, 0.52, 2.3], color: "#654a39"}
+  - {name: bottom, shape: box, position: [0, -0.02, 0.1], size: [0.44, 0.52, 0.04], color: "#74503c", supports_clutter: top}
+  - {name: middle, shape: box, position: [0, -0.02, 0.84], size: [0.44, 0.52, 0.04], color: "#74503c", supports_clutter: top}
+  - {name: upper, shape: box, position: [0, -0.02, 1.57], size: [0.44, 0.52, 0.04], color: "#74503c"}
+  - {name: top, shape: box, position: [0, -0.02, 2.26], size: [0.44, 0.52, 0.04], color: "#74503c"}
+  - {name: bath_towels, shape: box, position: [0, -0.06, 0.14], size: [0.38, 0.42, 0.16], color: "#f1eee8"}
+  - {name: hand_towels, shape: box, position: [0.03, -0.08, 1.61], size: [0.31, 0.34, 0.1], color: "#fffdf8"}

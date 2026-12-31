@@ -1,0 +1,64 @@
+# Estimated from the room walkthrough. Metres, +Y toward the beds, +Z up.
+assets: ../assets
+launch_pad: [1.67, 1.53]
+
+rooms:
+  bedroom:
+    bounds: [-2.9, 0, 2.9, 5.3]
+    height: 2.75
+    floor: pale_oak
+    walls: warm_gray
+  entry:
+    bounds: [1.1, -2.8, 2.9, 0]
+    height: 2.75
+    hall: true
+    floor: pale_oak
+    walls: warm_gray
+  bathroom:
+    bounds: [-1.85, -2.8, 1.1, 0]
+    height: 2.75
+    floor: hex_tiles
+    tile_size: 0.32
+    walls: stone_tiles
+
+# The entry is open to the bedroom. Allow for the 2 m survey altitude.
+doors:
+  - {between: [entry, bedroom], width: 1.56, height: 2.65}
+  - {between: [entry, bathroom], width: 1.35, height: 2.45}
+
+decorations:
+  - {surface: entry.south, paint: entry_door, position: [2, 1.08], size: [1.08, 2.16]}
+  - {surface: entry.east, paint: mirror, position: [-0.61, 1.07], size: [0.62, 1.8]}
+  - {surface: bedroom.east, paint: abstract, position: [1.72, 1.56], size: [1.17, 0.88]}
+  - {surface: bedroom.west, paint: curtains, position: [2.98, 1.61], size: [2.54, 1.74]}
+  - {surface: bedroom.south, paint: television, position: [-0.36, 1.65], size: [1.52, 0.86]}
+  - {surface: bathroom.north, paint: lit_mirror, position: [0.3, 1.64], size: [1.28, 1.12]}
+
+# Rotation is counterclockwise in degrees, in quarter turns.
+objects:
+  - {asset: hotel_bed, position: [-1.02, 4.03, 0]}
+  - {asset: hotel_bed, position: [1.38, 4.03, 0]}
+  - {asset: headboard, position: [0.18, 5.135, 0]}
+  - {asset: pillow, position: [1.7, 4.71, 0.77]}
+  - {asset: air_conditioner, position: [-2.61, 2.98, 0], rotation: 90}
+
+  - {asset: dining_table, position: [-1.58, 1.62, 0]}
+  - {asset: dining_chair, position: [-1.58, 0.85, 0]}
+  - {asset: dining_chair, position: [-1.58, 2.37, 0], rotation: 180}
+  - {asset: dining_chair, position: [-2.16, 1.62, 0], rotation: 270}
+  - {asset: dining_chair, position: [-0.98, 1.62, 0], rotation: 90}
+  - {asset: refreshment_station, position: [-2.31, 0.42, 0]}
+  - {asset: media_console, position: [-0.36, 0.34, 0]}
+
+  # Belongings visible in the room, independent of generated clutter.
+  - {asset: jacket, position: [-1.39, 3.48, 0.72]}
+  - {asset: travel_bag, position: [-1.45, 1.31, 0.765]}
+  - {asset: book, position: [-1.69, 2.02, 0.765]}
+  - {asset: backpack, position: [-0.63, 2.01, 0]}
+  - {asset: tote, position: [-0.57, 2.78, 0]}
+  - {asset: open_suitcase, position: [0.04, 1.03, 0]}
+
+  - {asset: hotel_shower, position: [-1.31, -1.7, 0]}
+  - {asset: linen_shelves, position: [-0.63, -0.4, 0]}
+  - {asset: hotel_vanity, position: [0.3, -0.41, 0]}
+  - {asset: toilet, position: [-0.3, -2.09, 0], rotation: 270}

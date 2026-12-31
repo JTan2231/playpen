@@ -46,6 +46,8 @@ void SurveySearch::refresh(const Navigation& map, Vec3 start) {
         double nearest = groupRadius;
         Candidate* match = nullptr;
         for (auto& c : candidates) {
+            // The two sides of a narrow flight path are independent views.
+            if (dot(c.direction,route.direction) <= 0) continue;
             // A corner can sit between two anchors. Don't let its inspected
             // edge reappear under the other one after an unproductive visit.
             if (c.inspected && c.generated <= 1 && length(*c.inspected-opening) < inspectedRadius) {
@@ -59,7 +61,7 @@ void SurveySearch::refresh(const Navigation& map, Vec3 start) {
             }
         }
         if (!match) {
-            candidates.push_back({opening});
+            candidates.push_back({opening,route.direction});
             match = &candidates.back();
             ++added;
         }
@@ -82,10 +84,11 @@ void SurveySearch::refresh(const Navigation& map, Vec3 start) {
         if (map.occupancy(route.goal) != Navigation::Occupancy::clear) continue;
         const auto opening = route.opening();
         if (std::any_of(candidates.begin(),candidates.end(),[&](const Candidate& c) {
+            if (dot(c.direction,route.direction) <= 0) return false;
             return (c.inspected && length(*c.inspected-opening) < groupRadius) ||
                    length(c.opening-opening) < inspectedRadius;
         })) continue;
-        candidates.push_back({opening,route});
+        candidates.push_back({opening,route.direction,route});
         ++added;
         ++pending;
         break;
@@ -106,31 +109,47 @@ void SurveySearch::recordVisit() {
         stop = Stop::diminishing;
 }
 
-std::optional<Viewpoint> SurveySearch::nextView(Viewpoint start, const CameraMount& lens,
+std::optional<Viewpoint> SurveySearch::nextView(int tick, Viewpoint start, const CameraMount& lens,
                                                 const Navigation& map, const Discovery& discovery) {
     if (stop != Stop::none) return std::nullopt;
+    // Only sensor timestamps are available on the host. Leave time for the
+    // next leg in both directions, the verified route home and descent.
+    const int homeLegs = int(map.pathHome(start.position).size());
+    if (!homeLegs) return std::nullopt; // Let the controller handle a blocked return.
+    const int reserve = (homeLegs + 1)*legTicks + returnTicks + landingTicks;
+    if (tick + reserve >= flightBudget) {
+        stop = Stop::reserve;
+        return std::nullopt;
+    }
     if (target >= 0) {
         auto& current = candidates[target];
         if (length(current.route->goal-start.position) < Navigation::minimumTravel) {
-            const auto direction = current.route->direction;
-            const auto yaw = std::atan2(direction.y,direction.x);
-            // A long approach can end with the camera still facing
-            // sideways. Look into the opening before marking it visited.
-            const double halfView = std::atan(RgbFrame::width*0.5/Camera::focal);
-            if (std::abs(std::remainder(yaw-start.yaw,2*pi)) > halfView)
-                return Viewpoint{start.position,yaw};
-            if (const auto next = throughOpening(map,start.position,direction)) {
-                // Continue this investigation. Refresh the list and count
-                // discoveries once we reach the new edge.
+            const auto direction = current.direction;
+            auto next = throughOpening(map,start.position,direction);
+            // A turn or a short approach alone may not have yielded any
+            // depth. Take one longer look from within known free space.
+            if (!next && !current.shifted) {
+                current.shifted = true;
+                const Vec3 side{-direction.y,direction.x,0};
+                for (const auto delta : {side,-side,-direction}) {
+                    const auto end = start.position + delta;
+                    if (map.clear(start.position,end)) {
+                        next = end;
+                        break;
+                    }
+                }
+            }
+            if (next) {
+                // Keep the camera on this bearing and recheck at arrival.
                 added = 0;
                 current.route->step = current.route->goal = *next;
-                return Viewpoint{*next,yaw};
+                return Viewpoint{*next,std::atan2(direction.y,direction.x)};
             }
             current.inspected = current.route->opening();
         }
     }
     refresh(map,start.position);
-    // The initial survey seeds the list. Count subsequent additions once,
+    // The first leg seeds the list. Count subsequent additions once,
     // including those discovered on the way to a more distant opening.
     if (target >= 0) {
         auto& current = candidates[target];
@@ -148,15 +167,14 @@ std::optional<Viewpoint> SurveySearch::nextView(Viewpoint start, const CameraMou
     for (int i = 0; i < total(); ++i) {
         if (!candidates[i].route || (target >= 0 && i != target)) continue;
         const auto& route = *candidates[i].route;
-        // Keep the direction of travel in view for depth matching,
-        // turning towards the opening as we approach it.
-        const auto along = length(route.goal-route.step) < maxStep ?
-                           route.direction : normalized(route.step-start.position);
-        const double yaw = std::atan2(along.y,along.x);
+        const double yaw = std::atan2(route.direction.y,route.direction.x);
         const double turn = std::remainder(yaw-start.yaw,2*pi);
         const Quat body = Quat::axisAngle({0,0,1},yaw);
         const double gain = discovery.utility(route.step+body.rotate(lens.offset),body*lens.rotation);
-        const double value = route.weight*(3 + std::cos(turn) + 0.2*std::log1p(gain));
+        // Keep the turn cost proportional even in densely mapped areas.
+        double value = route.weight*(3 + std::cos(turn))*(1 + 0.05*std::log1p(gain));
+        // Favor bearings that have not yet had a moving view in this area.
+        value *= discovery.novelty(route.goal,body*lens.rotation,maxStep);
         if (value > highest) {
             best = {route.step,yaw};
             highest = value;
@@ -168,9 +186,8 @@ std::optional<Viewpoint> SurveySearch::nextView(Viewpoint start, const CameraMou
         return std::nullopt;
     }
     target = selected;
-    // Turn in place before a sharp change of heading. Otherwise the
-    // camera may still be facing away when we reach a short leg's end.
-    if (std::abs(std::remainder(best.yaw-start.yaw,2*pi)) > pi/2)
+    // Face the opening before translating so the depth views overlap.
+    if (std::abs(std::remainder(best.yaw-start.yaw,2*pi)) > 0.01)
         return Viewpoint{start.position,best.yaw};
     candidates[target].approach.push_back(start.position);
     return best;

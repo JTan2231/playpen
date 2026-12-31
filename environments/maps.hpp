@@ -20,6 +20,7 @@ struct ApartmentTrash {
     std::optional<unsigned> livingRoom, kitchen, bedroom, bathroom, all;
 };
 
-Map apartmentMap(ApartmentTrash trash = {}, const char* sceneFile = nullptr);
+enum class Scenario { apartment, hotel };
+Map indoorMap(Scenario scenario, ApartmentTrash trash = {}, const char* sceneFile = nullptr);
 
 } // namespace environments

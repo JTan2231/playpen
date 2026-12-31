@@ -7,7 +7,7 @@ using namespace robots;
 using namespace environments;
 
 Scene::Scene(const Settings& settings, Start start)
-    : Scene(settings, apartmentMap(settings.trash, settings.sceneFile),
+    : Scene(settings, indoorMap(settings.scenario, settings.trash, settings.sceneFile),
             quadSensors(settings.cameraAngle, settings.noise)) {
     if (start == Start::survey) launch();
 }
@@ -30,7 +30,7 @@ void Scene::launch() {
 }
 
 void Scene::resetDrone() {
-    // Keep the current apartment, including the exact scattered clutter.
+    // Keep the current layout, including the exact scattered clutter.
     Map map{std::move(world.obstacles),std::move(appearance),std::move(indoor)};
     *this = Scene(settings,std::move(map),quad.sensors.config());
 }

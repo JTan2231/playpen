@@ -64,14 +64,14 @@ inline SurveyPhase surveyPhase(const Scene& scene) {
     if (!scene.quad.battery.powered()) return {"POWER LOSS",0};
     if (!scene.network.command()) return {"MOTORS OFF",0};
     if (scene.network.host().route().holding) return {"HOLD",1};
-    if (scene.ticks < panoramaStart) return {"TAKEOFF",double(scene.ticks)/panoramaStart};
+    if (scene.ticks < takeoffEnd) return {"TAKEOFF",double(scene.ticks)/takeoffEnd};
     constexpr int descent = Scene::descentTicks;
     const int remaining = scene.endTick() - scene.ticks;
-    if (remaining < descent) return {"LANDING",1 - double(remaining)/descent};
+    if (remaining <= descent) return {"LANDING",1 - double(remaining)/descent};
     if (scene.returning()) return {"RETURN",1 - double(remaining-descent)/scene.returnDuration()};
-    const int pass = scene.passes()-1;
-    SurveyPhase phase{"360 SCAN",double(scene.ticks - panoramaStart - pass*passTicks)/passTicks};
-    if (pass) std::snprintf(phase.label,sizeof phase.label,"SEARCH %d",pass);
+    const auto& route = scene.network.host().route();
+    SurveyPhase phase{"",1 - double(remaining-descent)/route.legDuration()};
+    std::snprintf(phase.label,sizeof phase.label,"SEARCH %d",route.legs);
     return phase;
 }
 
@@ -100,8 +100,9 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     const auto& battery = scene.quad.battery;
     const bool powered = battery.powered();
     const bool lowBattery = !powered || battery.charge() <= 0.2;
+    const bool hotel = scene.settings.scenario == environments::Scenario::hotel;
     if (scene.parked()) {
-        text(image,236,24,"APARTMENT LAYOUT",light);
+        text(image,236,24,hotel ? "HOTEL LAYOUT" : "APARTMENT LAYOUT",light);
         std::snprintf(number,sizeof number,"BATTERY %.1f%%",100*battery.charge());
         text(image,506,24,number,lowBattery ? amber : light);
         text(image,738,24,"DRONE",muted);
@@ -146,7 +147,7 @@ inline void telemetry(Color* image, const Scene& scene, bool expanded, std::size
     std::snprintf(number,sizeof number,"%d HZ",Scene::hz);
     text(image,748,25,number,muted);
     rect(840,21,1,21,rule);
-    text(image,236,24,"APARTMENT SURVEY",light);
+    text(image,236,24,hotel ? "HOTEL SURVEY" : "APARTMENT SURVEY",light);
     text(image,452,25,scene.indoor.spaces[scene.currentSpace].name.c_str(),aqua);
     const auto noise = noiseLevels(scene.quad.sensors.config().noise,scene.quad.outputs.actuatorNoise());
     if (!noise.empty()) text(image,236,48,("NOISE  " + noise).c_str(),amber,1);

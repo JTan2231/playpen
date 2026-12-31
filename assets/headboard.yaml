@@ -1,0 +1,11 @@
+name: headboard
+parts:
+  - {name: walnut_panel, shape: box, position: [0, 0, 0], size: [4.32, 0.09, 1.86], color: "#5b4d48", paint: walnut}
+  - {name: sconce, shape: box, position: [0, -0.08, 1.19], size: [0.21, 0.07, 0.51], color: "#28262a"}
+  - {name: shade, shape: box, position: [0, -0.16, 1.27], size: [0.17, 0.09, 0.39], color: "#fff9e6"}
+  - {name: shelf, shape: box, position: [0, -0.265, 0.61], size: [0.56, 0.44, 0.045], color: "#51433e", supports_clutter: top}
+  - {name: left_side, shape: box, position: [-0.26, -0.265, 0.45], size: [0.04, 0.44, 0.16], color: "#493e3b"}
+  - {name: right_side, shape: box, position: [0.26, -0.265, 0.45], size: [0.04, 0.44, 0.16], color: "#493e3b"}
+  - {name: cubby, shape: box, position: [0, -0.265, 0.41], size: [0.56, 0.44, 0.04], color: "#3b3436"}
+  - {name: water_bottle, shape: box, position: [-0.16, -0.34, 0.655], size: [0.08, 0.08, 0.23], color: "#aad1de"}
+  - {name: bottle_cap, shape: box, position: [-0.16, -0.34, 0.885], size: [0.04, 0.04, 0.03], color: "#3c7a75"}

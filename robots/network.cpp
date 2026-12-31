@@ -36,16 +36,17 @@ std::optional<Sample<RateSetpoint>> ScanNode::receive(const QuadPacket& packet) 
     const auto position = navigation.track(state.position);
     // Plan from the latest observations when the drone reaches a waypoint.
     if (survey.legDue(tick)) {
+        std::optional<Viewpoint> next;
         // Start each new leg where the planner located the quad, including
         // after a turn. Only a larger miss is evidence of an obstruction.
-        if (survey.passes > 1 && position) {
+        if (survey.legs && position) {
             if (length(*position-survey.to.position) >= 2*Navigation::resolution)
                 navigation.missed(*position,survey.to.position);
             survey.to.position = *position;
+            // Wait for a moving view before checking for reachable candidates.
+            if (survey.returnStart < 0)
+                next = search.nextView(tick,survey.to,lens,navigation,history);
         }
-        std::optional<Viewpoint> next;
-        if (position && survey.returnStart < 0)
-            next = search.nextView({*position,survey.to.yaw},lens,navigation,history);
         survey.nextLeg(tick,position,next,navigation,cameraPeriod);
     }
     // Ease map corrections into the reference over 250 ms at the IMU rate.

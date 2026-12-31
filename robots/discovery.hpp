@@ -13,6 +13,7 @@ public:
     void beginView(sim::Vec3 origin, sim::Quat view);
     void observe(const GaussianUpdate& update);
     int score(sim::Vec3 origin, sim::Quat view) const;
+    double novelty(sim::Vec3 origin, sim::Quat view, double radius) const;
     double utility(sim::Vec3 origin, sim::Quat view) const;
     int learned() const { return newSamples; }
     std::size_t total() const { return seen.size(); }

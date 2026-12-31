@@ -17,20 +17,48 @@ constexpr Color border = 0x3c747f, rug = 0xcb7554, weave = 0xffdbad;
 constexpr Color ink = 0x253348, cream = 0xfff3db;
 constexpr Color frame = 0x814e3a, paper = 0xfffdf5;
 
-Color floorColor(double tileSize, double x, double y) {
-    if (tileSize > 0) {
-        const double u = x/tileSize, v = y/tileSize;
+double grain(double along, double across) {
+    const double rings = 98*across+2*std::sin(3*along+15*across);
+    return 0.6*std::sin(rings)+0.4*std::sin(2.7*rings);
+}
+
+Color floorColor(const RoomPaint& room, double x, double y) {
+    if (room.floor == FloorPaint::hexTiles) {
+        // Two staggered rows of centers. Tile size is the distance across flats.
+        for (double offset : {0.0,0.5}) {
+            const double u = x/room.tileSize-offset, v = y/(std::sqrt(3.0)*room.tileSize)-offset;
+            const double dx = std::abs(u-std::round(u)), dy = std::abs(v-std::round(v));
+            if (dx < 0.49 && dx+3*dy < 0.98) {
+                const double tone = 0.5+0.5*std::sin(13*std::round(u)+7*std::round(v)+3*offset);
+                return mix(0x716b64,0x9b9287,tone);
+            }
+        }
+        return 0xc6bcb0;
+    }
+    if (room.floor == FloorPaint::tiles) {
+        const double u = x/room.tileSize, v = y/room.tileSize;
         if (std::abs(u-std::round(u)) < 0.016 || std::abs(v-std::round(v)) < 0.016) return grout;
         return (int(std::floor(u))+int(std::floor(v)))%2 ? stone : tile;
     }
     // Stagger the joints in the floorboards.
+    const bool oak = room.floor == FloorPaint::paleOak;
+    if (oak) std::swap(x,y);
     const double row = y/0.27, board = x/1.7 + 0.43*std::floor(row);
     const bool joint = row-std::floor(row) < 0.045 || board-std::floor(board) < 0.009;
     const bool dark = (int(std::floor(row))+int(std::floor(board)))%2;
+    if (oak) {
+        if (joint) return 0xa29481;
+        return mix(0xb3a28e,0xece2d2,(dark ? 0.38 : 0.68)+0.12*grain(x,y));
+    }
     return joint ? plank : dark ? apartmentWood : maple;
 }
 
 Color wallColor(WallPaint paint, double x, double half, double z) {
+    if (paint == WallPaint::warmGray) return z < 0.12 ? 0xfffdf8 : 0xe3dfda;
+    if (paint == WallPaint::stoneTiles) {
+        const double u = x/0.6, v = z/0.3;
+        return u-std::floor(u) < 0.01 || v-std::floor(v) < 0.02 ? 0x908981 : 0xb9b3aa;
+    }
     if (paint == WallPaint::tiles) {
         const double u = x/0.4, v = z/0.4;
         return u-std::floor(u) < 0.04 || v-std::floor(v) < 0.04 ? 0xeafaf6 : 0xa5d4cb;
@@ -126,6 +154,32 @@ Color decorate(const RoomPaint& room, int axis, int sign, double x, double y, Co
             }
             case DecorationPaint::mirror:
                 return edge < 0.38/0.43 ? 0xb2d9e6 : 0x436779;
+            case DecorationPaint::litMirror:
+                if (edge > 0.95) return 0x99a3a5;
+                if (edge > 0.88) return white;
+                return mix(0x94a4ad,0xdee4e6,0.5+0.3*v-0.2*u);
+            case DecorationPaint::entryDoor:
+                if (edge > 0.94) return 0xb6afa3;
+                if (std::abs(u+0.76) < 0.08 && std::abs(v) < 0.12) return 0x424149;
+                if (std::abs(u) < 0.03 && std::abs(v-0.5) < 0.015) return ink;
+                if (std::abs(u) < 0.23 && std::abs(v-0.28) < 0.15)
+                    return std::abs(v-0.38) < 0.018 ? 0xb75a47 : 0xfefdf8;
+                return 0xe4e0d7;
+            case DecorationPaint::curtains: {
+                const double pleat = 10*u;
+                if (v > 0.94 && v < 0.96 && std::abs(pleat-std::round(pleat)) < 0.26)
+                    return 0xc4bca7;
+                return mix(0x282733,0x534f59,0.5+0.5*std::cos(sim::pi*pleat));
+            }
+            case DecorationPaint::television:
+                if (edge > 0.96) return 0x101017;
+                return mix(0x171822,0x383640,0.46+0.3*v-0.18*u);
+            case DecorationPaint::abstract: {
+                if (edge > 0.96) return 0x585250;
+                const double wave = 0.18*std::sin(5*u)+0.09*std::cos(28*u);
+                const double brush = std::abs(v-wave+0.09*std::sin(39*u+5*v));
+                return brush < 0.11 ? 0x536580 : brush < 0.29 ? 0xa0b1c4 : paper;
+            }
             case DecorationPaint::window: {
                 const double dx = 1.34*std::abs(u), dy = 0.78*std::abs(v);
                 if (dx > 1.26 || dy > 0.7 || dx < 0.045 || dy < 0.045) return 0xfff9ef;
@@ -152,6 +206,17 @@ Color decorate(const RoomPaint& room, int axis, int sign, double x, double y, Co
 }
 
 Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
+    if (finish.detail == Detail::walnut && axis == 1)
+        finish.color = mix(finish.color,0x372d2b,0.2+0.2*grain(p.x,p.z));
+    if (finish.detail == Detail::quilt) {
+        const double x = p[axis == 0 ? 1 : 0]/0.24, y = p[axis == 2 ? 1 : 2]/0.24;
+        const double dx = x-std::round(x), dy = y-std::round(y);
+        if (std::abs(dx*dx+dy*dy-0.29) < 0.04) finish.color = paper;
+    }
+    if (finish.detail == Detail::grille && axis != 0) {
+        const double slat = p[axis == 2 ? 1 : 2]/0.045;
+        if (slat-std::floor(slat) < 0.56) return 0x414148;
+    }
     if (finish.detail == Detail::monitor && axis == 1 && p.y < 0) {
         const double u = p.x/h.x, v = p.z/h.z;
         if (std::abs(u) < 0.93 && std::abs(v) < 0.88)
@@ -204,7 +269,7 @@ void applyPaint(Map& map, std::vector<RoomPaint> rooms, std::vector<Finish> fini
             const auto world = p+centers[i];
             if (i < rooms.size()) {
                 const auto& room = rooms[i];
-                const auto c = floorColor(room.tileSize,world.x,world.y);
+                const auto c = floorColor(room,world.x,world.y);
                 return padPaint(world.x,world.y,pad,decorate(room,2,0,world.x,world.y,c));
             }
             if (axis == 2 || i < 2*rooms.size()) return 0xfff7e7u;

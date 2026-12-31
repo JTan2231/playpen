@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <set>
@@ -44,8 +45,8 @@ int benchmark(const Settings& settings, int runs) {
         steps += scene.ticks;
     }
     const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
-    std::printf("%d apartment survey%s, %llu steps in %.3f s, %.0f steps/s (%.2f us/step)\n",
-                runs,runs == 1 ? "" : "s",steps,seconds,steps/seconds,1e6*seconds/steps);
+    std::printf("%d %s survey%s, %llu steps in %.3f s, %.0f steps/s (%.2f us/step)\n",
+                runs,settings.scenarioName(),runs == 1 ? "" : "s",steps,seconds,steps/seconds,1e6*seconds/steps);
     return 0;
 }
 
@@ -103,8 +104,8 @@ int report(const Settings& settings) {
     const auto& discovery = host.discovery();
     const auto halls = s.indoor.hallCount();
     const bool powered = battery.powered();
-    std::printf("Apartment survey: %zu rooms, %zu hallway%s, camera %g deg down\n",
-                s.indoor.spaces.size()-halls,halls,halls == 1 ? "" : "s",settings.cameraAngle);
+    std::printf("%s survey: %zu rooms, %zu hallway%s, camera %g deg down\n",
+                settings.scenarioName(),s.indoor.spaces.size()-halls,halls,halls == 1 ? "" : "s",settings.cameraAngle);
     if (s.indoor.trashArea > 0) {
         std::printf("Trash levels (0-100): ");
         bool first = true;
@@ -123,12 +124,12 @@ int report(const Settings& settings) {
                 "Host received: %d RGB frames, %d IMU samples\n"
                 "Host control: %s, %d rate setpoints received by quad\n"
                 "Host discovery: %d new surface samples in last keyframe, %zu total, current view score %d\n"
-                "Apartment scan: %d RGB frames, %zu Gaussians\n",
+                "%s scan: %d RGB frames, %zu Gaussians\n",
                 travel,peak,sim::length(s.drone().position - launchPosition),wifi.quadNetwork,wifi.hostNetwork,
                 !powered ? "quad unpowered" : wifi.connected() ? "connected via TCP loopback" : "offline",
                 powered && wifi.publishCamera ? "on" : "off",powered && wifi.publishImu ? "on" : "off",
                 stats.camera,stats.imu,powered && stats.commands ? "on" : "unavailable",stats.commands,
-                discovery.learned(),discovery.total(),host.score(),host.frames(),model.size());
+                discovery.learned(),discovery.total(),host.score(),settings.scenarioName(),host.frames(),model.size());
     std::printf("Battery: %.2f%% to %.2f%%, %.2f V final, %.3f Wh delivered, peak %.1f W and %.2f A\n",
                 100*settings.initialCharge,100*battery.charge(),battery.voltage(),battery.usedWh(),
                 battery.peakWatts(),battery.peakCurrent());
@@ -161,7 +162,6 @@ int report(const Settings& settings) {
                 roomsInside,s.indoor.spaces.size()-halls,hallsInside,halls);
     const auto& search = host.progress();
     const auto& groups = search.history();
-    std::puts("Completed a 360 degree survey over the launch pad.");
     std::printf("Host found %d distinct candidate%s, %d still reachable and unvisited\n",
                 search.total(),search.total() == 1 ? "" : "s",search.available());
     int visits = 0;
@@ -180,6 +180,7 @@ int report(const Settings& settings) {
         std::putchar('\n');
     }
     const char* reason = s.blocked() ? "host could not verify a clear path"
+                       : search.reason() == SurveySearch::Stop::reserve ? "time reserved for return and landing"
                        : search.reason() == SurveySearch::Stop::diminishing ? "new candidate rate at or below cutoff"
                        : "no reachable candidates left";
     std::printf("Search ended after %d visit%s (%s, cutoff %g%%)\n",
@@ -239,8 +240,9 @@ void terminal(const Color* pixels, const Scene& scene) {
         }
         out += "\033[0m\r\n";
     }
-    std::snprintf(buf,sizeof buf,"%5.2f s  Apartment  %s  Quad %.2f m  Camera %g deg down  Ctrl+C to exit",
-                  scene.time(),surveyPhase(scene).label,scene.drone().position.z,scene.settings.cameraAngle);
+    std::snprintf(buf,sizeof buf,"%5.2f s  %s  %s  Quad %.2f m  Camera %g deg down  Ctrl+C to exit",
+                  scene.time(),scene.settings.scenarioName(),surveyPhase(scene).label,
+                  scene.drone().position.z,scene.settings.cameraAngle);
     out.append(buf, std::min(std::strlen(buf),static_cast<std::size_t>(cols)));
     out += "\033[K\r\n";
     const auto& battery = scene.quad.battery;
@@ -277,7 +279,8 @@ void terminal(const Color* pixels, const Scene& scene) {
 
 int play(const Settings& settings, bool useTerminal, bool once) {
     Window window;
-    if (!useTerminal && !window.open(width,height,"Playpen | Apartment survey")) {
+    const auto title = std::string("Playpen | ") + settings.scenarioName() + " survey";
+    if (!useTerminal && !window.open(width,height,title.c_str())) {
 #if defined(__unix__) || defined(__APPLE__)
         if (!isatty(STDOUT_FILENO)) {
             std::fprintf(stderr,"No local display or terminal. Running headless.\n");
@@ -365,10 +368,10 @@ bool options(Settings& settings, int& argc, char**& argv) {
         else if (name == "--kitchen-trash") trashLevel = &settings.trash.kitchen;
         else if (name == "--bedroom-trash") trashLevel = &settings.trash.bedroom;
         else if (name == "--bathroom-trash") trashLevel = &settings.trash.bathroom;
-        // Existing apartment commands can still name the only scenario and flight mode.
         if (name == "--scenario") {
-            if (std::string_view(value) != "apartment") {
-                std::fprintf(stderr,"The only available scenario is apartment.\n");
+            if (std::string_view(value) == "hotel") settings.scenario = environments::Scenario::hotel;
+            else if (std::string_view(value) != "apartment") {
+                std::fprintf(stderr,"Expected --scenario apartment|hotel.\n");
                 return false;
             }
         } else if (name == "--guided" || name == "--noisy") {
@@ -438,6 +441,12 @@ bool options(Settings& settings, int& argc, char**& argv) {
         argv += consumed;
         argc -= consumed;
     }
+    if (settings.sceneFile) {
+        // A direct path to a built-in layout should also select its display name.
+        const auto file = std::filesystem::path(settings.sceneFile).filename();
+        if (file == "hotel.yaml") settings.scenario = environments::Scenario::hotel;
+        if (file == "apartment.yaml") settings.scenario = environments::Scenario::apartment;
+    }
     if (seen.count("--noisy")) {
         if (!seen.count("--imu-noise")) noise.imu = SensorNoise::standard;
         if (!seen.count("--camera-noise")) noise.camera = SensorNoise::standard;
@@ -480,9 +489,10 @@ int main(int argc, char** argv) try {
         return 1;
     }
     std::printf("Usage: ./playpen [options] [--once | --terminal | --headless [runs] | --frame seconds | --camera seconds | --splat [--points]]\n"
-              "The guided drone turns 360 degrees above the apartment launch pad, explores and returns home.\n"
-              "Apartment options (trash levels from 0 to 100)\n"
-              "  --scene FILE                         Load an apartment YAML file (default scenes/apartment.yaml).\n"
+              "The guided drone takes off, explores while mapping and returns home.\n"
+              "Scene options (trash levels from 0 to 100)\n"
+              "  --scenario apartment|hotel           Choose a furnished layout (default apartment).\n"
+              "  --scene FILE                         Load a YAML file in place of the chosen layout.\n"
               "  --trash N                            Randomly cover usable flat surfaces (50 = 45%%, 100 = 90%%).\n"
               "                                       Overrides scene defaults. Hallways use the average room level.\n"
               "  --living-room-trash N                Override the living room floor, tables and couch.\n"
@@ -502,9 +512,10 @@ int main(int argc, char** argv) try {
               "                                       Motors stay off if the host is offline or either stream is disabled.\n"
               "  --min-gain PCT                       Stop when new candidates per visit fall to or below PCT of baseline.\n"
               "                                       Compare groups of %d completed visits against the first group.\n"
-              "                                       Exclude candidates found during the opening survey.\n"
+              "                                       Exclude candidates found during takeoff and the first leg.\n"
               "                                       Accepts 0 to 100%%.\n"
-              "                                       Default %g%% visits all reachable candidates.\n"
+              "                                       Default %g%%. Use 0 to disable the gain cutoff.\n"
+              "The host reserves time to return and land within a %d s flight budget.\n"
               "--headless reports the survey results. Supply a run count to time complete flights instead.\n"
               "The default window starts on the pad. Press L to launch a survey with the current layout.\n"
               "Tab selects the next item. Use arrows to move it, hold R to rotate in 1 degree steps,\n"
@@ -515,7 +526,7 @@ int main(int argc, char** argv) try {
               "Press P in the live preview or after landing to toggle opaque, one-pixel Gaussian centers.\n"
               "After landing, the full viewer opens. --splat writes it as PPM. Use --splat --points for centers.\n"
               "Quit with Q, or Ctrl+C in a terminal. --frame and --camera write PPM to stdout.\n",
-              defaultCameraAngle,SurveySearch::groupSize,100*defaultMinGain);
+              defaultCameraAngle,SurveySearch::groupSize,100*defaultMinGain,flightBudget/tickRate);
     return argc == 2 && option("--help") ? 0 : 1;
 } catch (const std::runtime_error& error) {
     std::fprintf(stderr,"playpen: %s\n",error.what());

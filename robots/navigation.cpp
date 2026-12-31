@@ -144,8 +144,8 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
         const bool below = hit.z < origin.z &&
                            g.center.z+extent(g,2) < surveyAltitude-clearance;
         if (!level && !below) continue;
-        // Retain nearby horizontal tops and short, well-supported
-        // segments from other surfaces alongside the dense floor rays.
+        // Require stronger support away from nearby horizontal tops.
+        // trace() leaves a margin before each measured endpoint.
         const bool top = below && g.normal.z > 0.95 && length(hit-origin) <= maxStep;
         if (!top && (update.views < 3 || length(hit-origin) > 5)) continue;
         const int i = index(hit);
@@ -154,7 +154,7 @@ void Navigation::observe(int tick, Vec3 origin, const std::vector<GaussianUpdate
         if (!end.rays) touched.push_back(i);
         end.endpoint = true;
         if (top) end.rays = 3;
-        trace(origin,top ? hit : origin+0.7*(hit-origin),touched);
+        trace(origin,hit,touched);
     }
     for (int i : touched) {
         auto& c = cells[i];
@@ -251,18 +251,38 @@ void Navigation::trace(Vec3 origin, Vec3 hit, std::vector<int>& touched, bool gr
     }
 }
 
-bool Navigation::fits(int i) const {
+bool Navigation::fits(int i, bool allowUnknown) const {
     for (int dy = -margin; dy <= margin; ++dy) {
         for (int dx = -margin; dx <= margin; ++dx) {
             const int j = i+dy*width+dx;
-            if (cells[j].open()) continue;
+            if (cells[j].blocked()) return false;
+            if (allowUnknown || cells[j].open()) continue;
             // Bridge isolated sampling holes surrounded by free cells.
             // Never interpolate through a mapped obstacle.
-            if (cells[j].blocked() || !cells[j+1].open() || !cells[j-1].open() ||
+            if (!cells[j+1].open() || !cells[j-1].open() ||
                 !cells[j+width].open() || !cells[j-width].open()) return false;
         }
     }
     return true;
+}
+
+std::optional<Vec3> Navigation::firstStep(Vec3 start) const {
+    if (cells.empty() || !inside(start)) return std::nullopt;
+    constexpr int steps = int(1.0/cell);
+    const int root = index(start);
+    for (int step : {1,width,-width}) {
+        const auto end = position(root+steps*step);
+        if (clear(start,end)) return end;
+    }
+
+    // With too little depth from the climb, translate across the camera's
+    // view for parallax. Only this first metre may cross unknown cells.
+    for (int side : {width,-width}) {
+        int n = 1;
+        while (n <= steps && fits(root+n*side,true)) ++n;
+        if (n > steps) return position(root+steps*side);
+    }
+    return std::nullopt;
 }
 
 bool Navigation::clear(Vec3 a, Vec3 b) const {
@@ -330,8 +350,7 @@ int Navigation::frontier(int i, int step) const {
     for (int j = -margin; j <= margin; ++j) {
         for (int k = margin+1; k <= margin+depth; ++k) {
             const auto& c = cells[i+k*step+j*across];
-            if (c.rejected || c.flown) break;
-            if (c.blocked() && c.obstacles >= 2) break;
+            if (c.blocked() || c.flown) break;
             if (!c.open()) ++unknown;
             else ++visible;
         }
@@ -340,14 +359,17 @@ int Navigation::frontier(int i, int step) const {
     // investigate than an equally large patch of unobserved space.
     int span = 0;
     for (int k = 1; k <= margin && fits(i+k*across) && fits(i-k*across); ++k) ++span;
-    // A floor patch visible beyond a tight gap can justify taking a
-    // closer look even before the gap itself is safe to fly through.
+    // Count the width of visible floor beyond the edge. Counting every
+    // cell along a ray makes a familiar long floor dominate side openings.
     int distant = 0;
     for (int j = -margin; j <= margin; ++j) {
         for (int k = margin+1; k <= floorLookahead; ++k) {
             const auto& c = cells[i+k*step+j*across];
-            if (c.barrier() || c.flown) break;
-            if (c.floor) ++distant;
+            if (c.blocked() || c.flown) break;
+            if (c.floor) {
+                ++distant;
+                break;
+            }
         }
     }
     return (3+span)*(unknown+3*visible+8*distant);
@@ -408,7 +430,12 @@ std::vector<Navigation::Route> Navigation::routes(Vec3 start) const {
                 // A short advance to the edge can reveal a passage.
                 double weight = opening*maxStep/(8+distance);
                 weight *= 1 + 0.5*dot(normalized(goal-start),direction);
-                if (cells[i].flown) weight *= 0.5;
+                if (cells[i].flown) {
+                    // Prefer enough lateral travel to triangulate the far side
+                    // of an already flown segment over a small backtrack.
+                    const double baseline = length(cross(goal-start,direction));
+                    weight *= 0.5*std::clamp(baseline,0.25,1.0);
+                }
                 result.push_back({position(shortcut[i]),goal,direction,weight});
             }
         }

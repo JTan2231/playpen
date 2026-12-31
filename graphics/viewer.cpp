@@ -67,7 +67,7 @@ void draw(Color* pixels, const Ellipse& e, int w, int top, int bottom) {
 void controls(Color* pixels, std::size_t count, double zoom, bool points, bool cloud) {
     constexpr Color light = 0xe3edf8, muted = 0x8fa5bc, aqua = 0x36edd9;
     char label[48];
-    text(pixels,28,18,points && !cloud ? "CENTERS" : "APARTMENT",light,3);
+    text(pixels,28,18,cloud ? "POINTS" : points ? "CENTERS" : "SPLATS",light,3);
     std::snprintf(label,sizeof label,"%zu %s",count,cloud ? "POINTS" : "GAUSSIANS");
     text(pixels,228,22,label,aqua);
     std::snprintf(label,sizeof label,"%4.0f%%",100*zoom);

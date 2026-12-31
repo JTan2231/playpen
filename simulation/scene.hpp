@@ -11,6 +11,7 @@
 namespace simulation {
 
 struct Settings {
+    environments::Scenario scenario = environments::Scenario::apartment;
     const char* sceneFile = nullptr;
     environments::ApartmentTrash trash{};
     double cameraAngle = robots::defaultCameraAngle;
@@ -19,6 +20,10 @@ struct Settings {
     robots::WifiSettings wifi{};
     double minGain = robots::defaultMinGain;
     double initialCharge = 1;
+
+    const char* scenarioName() const {
+        return scenario == environments::Scenario::hotel ? "Hotel" : "Apartment";
+    }
 };
 
 struct Scene {
@@ -42,7 +47,6 @@ struct Scene {
     void launch();
     void resetDrone();
     double time() const { return ticks * dt; }
-    int passes() const { return network.host().route().passes; }
     bool returning() const { return network.host().route().returnStart >= 0; }
     int returnDuration() const {
         if (!returning()) return 0;

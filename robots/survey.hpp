@@ -5,17 +5,18 @@
 
 namespace robots {
 
-// Visit every reachable candidate unless a gain cutoff is requested.
-inline constexpr double defaultMinGain = 0;
+// Return when new openings per visit fall to a fifth of the initial rate.
+inline constexpr double defaultMinGain = 0.2;
 
+// The host has a clock but no charge telemetry. Budget for a full pack.
+constexpr int flightBudget = 210*tickRate;
 constexpr double surveyAltitude = 2.0;
-constexpr int panoramaStart = ticksAt(3200), panoramaEnd = ticksAt(20000);
-constexpr int passTicks = panoramaEnd - panoramaStart;
-constexpr int legTicks = passTicks/6, returnTicks = 6*tickRate;
+constexpr int takeoffEnd = ticksAt(3200);
+constexpr int legTicks = ticksAt(2800), returnTicks = 6*tickRate, landingTicks = ticksAt(2800);
 
 // With the smooth transit profile, bound peak speed below 1.9 m/s and
-// peak turn rate below 41 degrees/s over each 2.8 s survey leg.
-constexpr double maxStep = 2.8, maxTurn = sim::pi/3;
+// peak turn rate below 61 degrees/s over each 2.8 s survey leg.
+constexpr double maxStep = 2.8, maxTurn = sim::pi/2;
 
 struct Viewpoint {
     sim::Vec3 position{0,0,surveyAltitude};

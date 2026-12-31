@@ -91,7 +91,8 @@ Asset readAsset(const fs::path& directory, const std::string& name) {
         if (auto paint = part.find("paint"))
             finish.detail = paint.choice<Detail>({{"solid",Detail::plain},{"monitor",Detail::monitor},
                 {"keyboard",Detail::keyboard},{"piano_keys",Detail::piano},{"burners",Detail::burners},
-                {"basin",Detail::basin},{"bowl",Detail::bowl}});
+                {"basin",Detail::basin},{"bowl",Detail::bowl},{"quilt",Detail::quilt},
+                {"grille",Detail::grille},{"walnut",Detail::walnut}});
         if (auto support = part.find("supports_clutter"))
             finish.support = support.choice<Support>({{"none",Support::none},{"top",Support::top},{"rim",Support::rim}});
         asset.parts.push_back({position(part["position"]),dimensions(part["size"]),finish});
@@ -149,7 +150,9 @@ void decoration(Node node, const RoomIds& rooms, std::vector<RoomPaint>& paint) 
     else if (side != "floor") node.fail("unknown surface '" + surface + "'");
     using D = DecorationPaint;
     const auto pattern = node["paint"].choice<D>({{"rug",D::rug},{"runner",D::runner},{"mirror",D::mirror},
-        {"window",D::window},{"landscape",D::landscape},{"calendar",D::calendar},{"planet",D::planet},{"sailboat",D::sailboat}});
+        {"window",D::window},{"landscape",D::landscape},{"calendar",D::calendar},{"planet",D::planet},{"sailboat",D::sailboat},
+        {"entry_door",D::entryDoor},{"abstract",D::abstract},{"curtains",D::curtains},
+        {"television",D::television},{"lit_mirror",D::litMirror}});
     const auto p = node["position"].items(2), s = node["size"].items(2);
     paint[room].decorations.push_back({pattern,axis,sign,p[0].number(),p[1].number(),s[0].positive(),s[1].positive()});
 }
@@ -204,13 +207,16 @@ std::vector<RoomPaint> floorPlan(Node scene, IndoorLayout& layout, ApartmentTras
         layout.spaces.push_back({(lo+hi)/2,(hi-lo)/2,corridor,displayName(id)});
 
         RoomPaint room;
-        const bool tiles = node["floor"].choice<bool>({{"tiles",true},{"wood_planks",false}});
+        room.floor = node["floor"].choice<FloorPaint>({{"wood_planks",FloorPaint::wood},
+            {"pale_oak",FloorPaint::paleOak},{"tiles",FloorPaint::tiles},{"hex_tiles",FloorPaint::hexTiles}});
         if (auto tile = node.find("tile_size")) {
-            if (!tiles) tile.fail("tile_size requires a tiled floor");
+            if (room.floor != FloorPaint::tiles && room.floor != FloorPaint::hexTiles)
+                tile.fail("tile_size requires a tiled floor");
             room.tileSize = tile.positive();
-        } else if (tiles) room.tileSize = 0.6;
+        }
         room.walls = node["walls"].choice<WallPaint>({{"wallpaper",WallPaint::wallpaper},
-            {"paneling",WallPaint::paneling},{"tiles",WallPaint::tiles}});
+            {"paneling",WallPaint::paneling},{"tiles",WallPaint::tiles},
+            {"warm_gray",WallPaint::warmGray},{"stone_tiles",WallPaint::stoneTiles}});
         paint.push_back(room);
     }
     if (rooms.empty()) scene.fail("expected at least one room");
@@ -232,8 +238,9 @@ std::vector<RoomPaint> floorPlan(Node scene, IndoorLayout& layout, ApartmentTras
 
 } // namespace
 
-Map apartmentMap(ApartmentTrash trash, const char* sceneFile) {
-    const fs::path path = sceneFile ? sceneFile : PLAYPEN_ROOT "/scenes/apartment.yaml";
+Map indoorMap(Scenario scenario, ApartmentTrash trash, const char* sceneFile) {
+    const auto preset = scenario == Scenario::hotel ? "hotel.yaml" : "apartment.yaml";
+    const fs::path path = sceneFile ? fs::path(sceneFile) : fs::path(PLAYPEN_ROOT)/"scenes"/preset;
     yaml::Document document(path);
     const auto scene = document.root();
     scene.fields({"assets","launch_pad","rooms","doors","decorations","objects","clutter","clutter_assets"});
@@ -256,18 +263,24 @@ Map apartmentMap(ApartmentTrash trash, const char* sceneFile) {
     Clutter clutter;
     if (auto objects = scene.find("objects")) {
         for (auto object : objects.items()) {
-            object.fields({"asset","position","size"});
+            object.fields({"asset","position","size","rotation"});
             const auto reference = object["asset"];
             const auto& asset = load(reference.text(),reference);
             const auto origin = position(object["position"]);
+            const auto rotation = object.find("rotation");
             if (asset.generator) {
+                if (rotation) rotation.fail("rotation requires a box asset");
                 clutter.objects.push_back({*asset.generator,origin,dimensions(object["size"])});
                 continue;
             }
             if (object.find("size")) object.fail("set box sizes in the asset's parts");
-            map.indoor.furniture.push_back({displayName(reference.text()),origin,map.obstacles.size(),asset.parts.size()});
+            // Right angles keep all surfaces rectangular on the clutter grid.
+            const int degrees = rotation ? rotation.choice<int>({{"0",0},{"90",90},{"180",180},{"270",270}}) : 0;
+            const auto turn = sim::Quat::axisAngle({0,0,1},degrees*sim::pi/180);
+            map.indoor.furniture.push_back({displayName(reference.text()),origin,map.obstacles.size(),asset.parts.size(),degrees});
             for (const auto& part : asset.parts) {
-                sim::Box box{origin+part.base,part.size/2};
+                sim::Box box{origin+turn.rotate(part.base),part.size/2};
+                box.orientation = turn;
                 box.center.z += box.half.z;
                 map.obstacles.push_back(box);
                 finishes.push_back(part.finish);

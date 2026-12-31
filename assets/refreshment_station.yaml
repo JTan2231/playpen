@@ -1,0 +1,11 @@
+name: refreshment_station
+parts:
+  - {name: divider, shape: box, position: [0.45, 0.01, 0], size: [0.06, 0.62, 2.04], color: "#e3dfda"}
+  - {name: shelf, shape: box, position: [-0.02, -0.07, 1.55], size: [0.88, 0.46, 0.045], color: "#f5f2e9"}
+  - {name: linens, shape: box, position: [-0.1, -0.04, 1.595], size: [0.46, 0.36, 0.13], color: "#b3c1a2"}
+  - {name: fridge, shape: box, position: [0, 0, 0], size: [0.59, 0.56, 0.84], color: "#201f23"}
+  - {name: fridge_door, shape: box, position: [0, 0.3, 0.04], size: [0.57, 0.04, 0.74], color: "#b7b9b7"}
+  - {name: counter, shape: box, position: [0, 0.02, 0.84], size: [0.78, 0.64, 0.055], color: "#fffdf6", supports_clutter: top}
+  - {name: microwave, shape: box, position: [0, 0.04, 0.895], size: [0.53, 0.42, 0.3], color: "#2b282b"}
+  - {name: glass, shape: box, position: [0.05, 0.26, 0.945], size: [0.35, 0.02, 0.2], color: "#474954"}
+  - {name: keypad, shape: box, position: [-0.19, 0.26, 0.97], size: [0.08, 0.02, 0.15], color: "#959396"}
