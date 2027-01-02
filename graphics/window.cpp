@@ -4,6 +4,7 @@
 namespace graphics {
 
 bool ViewInput::key(unsigned character, bool shift, bool control) {
+    if (character >= '1' && character <= '9') preset = int(character - '0');
     switch (character) {
         case 'q': case 'Q': return false;
         case 27: apartmentKeys.push_back(ApartmentKey::deselect); break;

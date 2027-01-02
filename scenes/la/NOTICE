@@ -1,0 +1,104 @@
+Glendale to Chinatown, Los Angeles County
+=========================================
+
+Run "make la-map" to explore the bundled map offline. The number keys
+1–7 visit Glendale, the river at Atwater Village, Dodger Stadium, Chinatown,
+Union Station, Griffith Observatory and Downtown LA. Left-drag to orbit,
+right-drag to pan and scroll to zoom. P switches to a north-up plan. M
+toggles labels. G starts a measurement at the centre of the view. Pan or
+jump to another location to see horizontal distance and change in ground
+elevation. G clears the measurement. R resets the view and Q closes it.
+
+For static exports, build with "make build/la-map" and run either command
+from the project root. Frame 0 is the overview.
+
+    build/la-map --frame 4 > chinatown.ppm
+    build/la-map --plan > plan.ppm
+
+Geometry
+--------
+
+The map covers the urban corridor from the Verdugo Mountains through
+central Glendale and Chinatown, extending south into Downtown LA. The
+rectangle is 16 km east-west by 18 km north-south. Its southwest corner
+is 377000 E, 3767000 N in WGS 84 / UTM zone 11N (EPSG 32611). City uses
+metres east and north of this point and absolute NAVD88 elevations in
+metres. The compass indicates grid north. The scale bar measures across
+the screen. Use plan view for equal scale in every direction. The plan
+export contains 4000 x 4500 map pixels at 4 m per pixel, with 128 pixels
+of margin above and below.
+
+The terrain mesh samples a 4 m grid and the land cover grid uses 2 m
+cells. The renderer coarsens distant terrain and omits small solids at
+overview scale. Planimetric coordinates for roads and footprints are
+stored to 1 cm and heights to 10 cm. Source accuracy varies. Layers are
+from different years and can disagree on recent development.
+
+The scene includes 280,269 county footprint polygons and 21 additional
+tower cores inferred from lidar. Roofs are simplified. Large buildings
+can have several nested contours. Lidar supplied 18,769 missing or
+implausible heights. Another 2,333 footprints use a 3 m assumption.
+Canopy peaks approximate tree locations. Deck elevations are filtered
+surface samples, and road widths use tags or estimates from lanes and
+local pavement medians. Tunnels are omitted. The river bed colours
+estimate exposed channel, vegetation and water at imagery time.
+
+Data credits and sources
+------------------------
+
+Streets, railways, waterways, land use and names © OpenStreetMap
+contributors. The adapted OpenStreetMap data is available under the
+Open Database License 1.0. Geofabrik Southern California extract,
+2026-12-31. The extraction and transformation code is in tools/la.
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+https://download.geofabrik.de/north-america/us/california/socal/
+
+Countywide Building Outlines (2020), LARIAC, County of Los Angeles,
+Pictometry, EagleView. Tree Canopy (2023), Los Angeles County Public
+Works SMPM, Nathan Shapiro. LA County Enterprise GIS Repository,
+accessed 2027-01-01. Adapted for visualization. Informational use only.
+https://www.arcgis.com/home/item.html?id=e6a1e375e12a4fe6849d896a26ec028a
+https://image.gis.lacounty.gov/image/rest/services/LARIAC7/TREE_CANOPY_2023/ImageServer
+https://egis-lacounty.hub.arcgis.com/pages/terms-of-use
+
+Terrain from USGS 3D Elevation Program, CA_LosAngeles_B23, 1 m DEM,
+public domain. Surface elevations from NASA WERK Los Angeles 2023,
+1 m DSM, CC0 1.0, via WIFIRE. Missing DSM returns use the terrain.
+https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e
+https://wifire-data.sdsc.edu/dataset/nasa-werk-dem-ca-losangeles-1-b23
+
+Roof colour groups and vegetation and channel estimates use four-band
+National Agriculture Imagery Program data from USDA FPAC via USFS GTAC
+and DOI GeoPlatform, accessed 2027-01-01.
+https://imagery.geoplatform.gov/iipp/rest/services/NAIP/NAIP_plus/ImageServer
+
+Additional references for road widths, river morphology, observatory
+domes and Union Station clock tower proportions
+https://maps.lacity.org/arcgis/rest/services/Mapping/NavigateLA/MapServer/53
+https://dot.ca.gov/programs/public-affairs/faqs
+https://larivermasterplan.org/sites/frames/narrows/
+https://www.sgh.com/project/griffith-observatory/
+https://griffithobservatory.lacity.gov/about/fun-facts/
+https://griffithobservatory.lacity.gov/exhibits/telescopes/coelostat-solar-telescopes/
+https://www.unionstationla.com/wp-content/uploads/2024/12/union-station-historic-guide-english.pdf
+https://www.lapl.org/events/exhibits/no-further-west-story-los-angeles-union-station
+
+Optional data rebuild
+---------------------
+
+From the repository root, use a Python environment with numpy, scipy,
+shapely >= 2.1, rasterio, requests, pyproj, pyogrio, osmium and
+mapbox-earcut. Allow several GB for downloads and working files.
+Online layers can change. The included city.bin.gz fixes this snapshot.
+
+    mkdir -p build/la
+    curl -fL https://download.geofabrik.de/north-america/us/california/socal/socal-261231.osm.pbf -o build/la/socal.osm.pbf
+    curl -fL https://apps.gis.lacounty.gov/static/hub/lariac_documents/LARIAC6/LARIAC6_Buildings_2020.gdb.zip -o build/la/buildings.zip
+    unzip -q build/la/buildings.zip -d build/la
+    python tools/la/streets.py build/la/socal.osm.pbf > build/la/osm.geojsonl
+    python tools/la/terrain.py
+    python tools/la/surface.py
+    python tools/la/cover.py
+    python tools/la/buildings.py build/la/LARIAC6_Buildings_2020.gdb
+    python tools/la/pack.py

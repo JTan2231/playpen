@@ -11,6 +11,7 @@ enum class ApartmentKey { launch, next, deselect, left, right, up, down, rotate,
 // Drag distances in screen pixels, zoom in wheel clicks (positive zooms in).
 struct ViewInput {
     int orbitX = 0, orbitY = 0, panX = 0, panY = 0, zoom = 0;
+    int preset = 0;
     bool reset = false, redraw = false, swapViews = false, toggleMap = false, togglePoints = false;
     std::vector<ApartmentKey> apartmentKeys; // Preserve the order of selection and edits.
 

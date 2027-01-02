@@ -49,6 +49,22 @@ clean:
 
 -include $(DEMO:.o=.d)
 
+# Standalone city viewer. The map contains no robot or simulation state.
+LA_MAP = build/tools/la_map.o build/environments/city.o $(filter-out build/graphics/viewer.o,$(GRAPHICS))
+
+.PHONY: la-map
+la-map: build/la-map
+	./build/la-map
+
+build/la-map: $(LA_MAP) | build/la/city.bin
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/la/city.bin: scenes/la/city.bin.gz
+	@mkdir -p $(@D)
+	gzip -dc $< > $@.tmp && mv $@.tmp $@
+
+-include $(LA_MAP:.o=.d)
+
 # Standalone SLAM-Former. The demo never links this library.
 SF_DATA = slamformer/data
 SF_URL = https://huggingface.co/Jarrome/SLAM-Former/resolve/0af12207dc1e79fc4d3fd2a191aa72085cabeda9/224/V1.1-long.pth

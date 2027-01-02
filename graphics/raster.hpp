@@ -18,12 +18,12 @@ constexpr double ca = 0.9659258263, sa = 0.2588190451;
 constexpr double ce = 0.7547095802, se = 0.6560590290;
 constexpr Vec3 eye{sa*ce, -ca*ce, se};
 
-inline void text(Color* image, int x, int y, const char* str, Color ink, int size = 2) {
-    for (; *str && x+5*size <= width; ++str, x += 6*size) {
+inline void text(Color* image, int x, int y, const char* str, Color ink, int size = 2, int stride = width) {
+    for (; *str && x+5*size <= stride; ++str, x += 6*size) {
         const auto* columns = glyph(*str);
         for (int j = 0; j < 7*size; ++j)
             for (int i = 0; i < 5*size; ++i)
-                if (columns[i/size] & (1 << (j/size))) image[(y+j)*width + x+i] = ink;
+                if (columns[i/size] & (1 << (j/size))) image[(y+j)*stride + x+i] = ink;
     }
 }
 
