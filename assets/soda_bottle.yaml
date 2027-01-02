@@ -1,0 +1,6 @@
+name: soda_bottle
+parts:
+  - {name: bottle, shape: box, position: [0, 0, 0], size: [0.09, 0.09, 0.18], color: "#42342e"}
+  - {name: label, shape: box, position: [0, 0, 0.07], size: [0.092, 0.092, 0.07], color: "#c13237"}
+  - {name: neck, shape: box, position: [0, 0, 0.18], size: [0.04, 0.04, 0.05], color: "#bfc8cc"}
+  - {name: cap, shape: box, position: [0, 0, 0.23], size: [0.043, 0.043, 0.02], color: "#c13237"}

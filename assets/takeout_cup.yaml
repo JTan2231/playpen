@@ -1,0 +1,6 @@
+name: takeout_cup
+parts:
+  - {name: cup, shape: box, position: [0, 0, 0], size: [0.105, 0.105, 0.17], color: "#fff4d9"}
+  - {name: label, shape: box, position: [0, -0.053, 0.05], size: [0.08, 0.003, 0.08], color: "#b73136"}
+  - {name: lid, shape: box, position: [0, 0, 0.17], size: [0.115, 0.115, 0.015], color: "#edebdf"}
+  - {name: straw, shape: box, position: [0, 0, 0.185], size: [0.008, 0.008, 0.073], color: "#ba3031", tilt: 10}

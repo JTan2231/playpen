@@ -22,7 +22,18 @@ double grain(double along, double across) {
     return 0.6*std::sin(rings)+0.4*std::sin(2.7*rings);
 }
 
+double fleck(double x, double y) {
+    unsigned n = unsigned(int(std::floor(x)))*2654435761u ^ unsigned(int(std::floor(y)))*2246822519u;
+    n ^= n >> 16;
+    return (n & 255)/255.0;
+}
+
+Color carpet(double x, double y) {
+    return mix(0x92806d,0xe0d3be,0.6*fleck(120*x,120*y)+0.4*fleck(40*x,40*y));
+}
+
 Color floorColor(const RoomPaint& room, double x, double y) {
+    if (room.floor == FloorPaint::carpet) return carpet(x,y);
     if (room.floor == FloorPaint::hexTiles) {
         // Two staggered rows of centers. Tile size is the distance across flats.
         for (double offset : {0.0,0.5}) {
@@ -79,15 +90,16 @@ Color wallColor(WallPaint paint, double x, double half, double z) {
     return 0x9eb7b3;
 }
 
+// Sample the same 5x7 type as the HUD, centered on each label.
+bool printed(std::string_view label, double x, double y) {
+    const double u = x+3*label.size()-0.5, v = y+3.5;
+    if (u < 0 || u >= 6*label.size() || v < 0 || v >= 7) return false;
+    const int col = int(u)%6;
+    return col < 5 && (graphics::glyph(label[int(u)/6])[col] & (1 << int(v)));
+}
+
 Color calendar(double x, double y, Color background) {
     constexpr Color red = 0xd84a3e, graphite = 0x34445a;
-    // Sample the same 5x7 type as the HUD, centered on each label.
-    auto printed = [](std::string_view label, double x, double y) {
-        const double u = x+3*label.size()-0.5, v = y+3.5;
-        if (u < 0 || u >= 6*label.size() || v < 0 || v >= 7) return false;
-        const int col = int(u)%6;
-        return col < 5 && (graphics::glyph(label[int(u)/6])[col] & (1 << int(v)));
-    };
     if (y > 0.25 && std::abs(std::abs(x)-0.25) < 0.025) return graphite;
     if (y > 0.32) return background;
     if (y > 0.16) return printed("DEC",x/0.015,(0.24-y)/0.015) ? paper : red;
@@ -142,6 +154,34 @@ Color decorate(const RoomPaint& room, int axis, int sign, double x, double y, Co
         const double edge = std::max(std::abs(u),std::abs(v));
         if (edge >= 1) continue;
         switch (d.paint) {
+            case DecorationPaint::carpet:
+                return mix(carpet(x,y),0xe3dccc,0.42);
+            case DecorationPaint::blinds: {
+                const double panel = d.width > 1.6 ? 2*std::abs(u)-1 : u;
+                if (v < -0.94 || std::abs(panel) > 0.985) return 0x79736c;
+                if (v > 0.92) return 0xe3dfd6;
+                if (std::abs(std::abs(panel)-0.73) < 0.01) return 0xfaf9ed;
+                const double slat = (y-d.y)/0.045;
+                return mix(0xaaa69e,0xf7f6ee,slat-std::floor(slat));
+            }
+            case DecorationPaint::panelDoor:
+            case DecorationPaint::louverDoor:
+            case DecorationPaint::closet: {
+                const bool closet = d.paint == DecorationPaint::closet;
+                if (edge > 0.94) return 0x706962;
+                const double leaf = closet ? std::abs(4*std::abs(u)-1.88)-0.94 : u;
+                if (std::abs(leaf) > 0.92) return 0x49423e;
+                const double knob = closet ? std::abs(u)-0.49 : u-0.74;
+                if (std::hypot(knob*d.width,(v+0.08)*d.height) < 0.075) return 0xd2cabb;
+                const double inset = std::min(0.72-std::abs(leaf),0.4-std::abs(std::abs(v-0.09)-0.48));
+                if (inset < 0) return 0x9e9790;
+                if (d.paint == DecorationPaint::louverDoor)
+                    return y/0.033-std::floor(y/0.033) < 0.36 ? 0x605b56 : 0x8a837c;
+                return inset < 0.035 ? 0x746d65 : inset < 0.06 ? 0xbab3aa : 0x948e88;
+            }
+            case DecorationPaint::towelBar:
+                if (std::hypot((std::abs(u)-0.9)*d.width/d.height,v) < 0.92) return 0x92887d;
+                return std::abs(u) < 0.9 && std::abs(v) < 0.2 ? 0x746d62 : background;
             case DecorationPaint::rug: {
                 const bool diamond = std::abs(std::abs(u)+std::abs(v)-0.6) < 0.04;
                 return diamond || (edge > 0.86 && edge < 0.93) ? weave : rug;
@@ -206,6 +246,18 @@ Color decorate(const RoomPaint& room, int axis, int sign, double x, double y, Co
 }
 
 Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
+    if (finish.detail == Detail::granite) {
+        const double x = p[axis == 0 ? 1 : 0], y = p[axis == 2 ? 1 : 2];
+        const double stone = 0.7*fleck(90*x,90*y)+0.3*fleck(220*x,220*y);
+        finish.color = stone < 0.28 ? 0x514e4c : mix(finish.color,white,stone);
+    }
+    if (axis == 1 && p.y < 0) {
+        const double inset = std::min(h.x-std::abs(p.x),h.z-std::abs(p.z));
+        if (finish.detail == Detail::mirror && inset > 0.03)
+            return mix(0x8b9396,0xe8e6e0,0.55+0.23*p.z/h.z-0.12*p.x/h.x);
+        if (finish.detail == Detail::shaker && inset > 0.06)
+            return mix(finish.color,0x80796f,inset < 0.07 ? 0.5 : 0.22);
+    }
     if (finish.detail == Detail::walnut && axis == 1)
         finish.color = mix(finish.color,0x372d2b,0.2+0.2*grain(p.x,p.z));
     if (finish.detail == Detail::quilt) {
@@ -219,12 +271,19 @@ Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
     }
     if (finish.detail == Detail::monitor && axis == 1 && p.y < 0) {
         const double u = p.x/h.x, v = p.z/h.z;
-        if (std::abs(u) < 0.93 && std::abs(v) < 0.88)
-            return v < 0.6*std::abs(u-0.35)-0.36 ? 0x78e1da : 0x4185cf;
+        if (std::abs(u) < 0.94 && std::abs(v) < 0.9) {
+            if (u < -0.77 || u > 0.47 || v < -0.56 || v > 0.64) return 0xeceef5;
+            if (u < -0.24 && u > -0.73 && v > 0.28 && std::fmod(v,0.09) < 0.02) return paper;
+            return 0x272730;
+        }
     }
     if (axis != 2) return mix(finish.color,ink,axis == 0 ? 0.32 : 0.16);
     const double u = p.x/h.x, v = p.y/h.y;
     switch (finish.detail) {
+        case Detail::pizza:
+            if (printed("PIZZA",u/0.05,-v/0.075)) return paper;
+            if (std::max(std::abs(u),std::abs(v)) > 0.9) break;
+            return std::abs(v) < 0.38 || std::abs(v) > 0.8 || std::abs(u) > 0.8 ? 0x9c3033 : paper;
         case Detail::keyboard: {
             const double x = 8*(1+u), y = 3*(1+v);
             if (std::abs(u) < 0.96 && std::abs(v) < 0.9 && y-std::floor(y) > 0.2 &&
@@ -239,8 +298,17 @@ Color furnitureColor(Finish finish, int axis, Vec3 p, Vec3 h) {
                 return d < 0.035 || (v > -0.34 && key != 0 && key != 3 && d < 0.29) ? ink : cream;
             }
             break;
-        case Detail::burners:
-            return std::hypot(std::abs(u)-0.48,std::abs(v)-0.47) < 0.34 ? ink : 0x536271;
+        case Detail::burners: {
+            const double r = std::hypot(std::abs(u)-0.48,std::abs(v)-0.47);
+            return r < 0.34 && std::fmod(r,0.08) < 0.04 ? 0x85817e : 0x222226;
+        }
+        case Detail::sink: {
+            const double x = u/basinWidth, y = v/basinDepth;
+            const double r = x*x+y*y;
+            if (r > 1) break;
+            if (r < 0.015) return 0x595656;
+            return mix(finish.color,0x6c604c,0.1+0.4*r*r+0.12*y);
+        }
         case Detail::basin:
             if (std::abs(u) < basinWidth && std::abs(v) < basinDepth) return 0x89baca;
             break;

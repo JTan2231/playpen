@@ -1,0 +1,5 @@
+name: trash_can
+parts:
+  - {name: bin, shape: box, position: [0, 0, 0], size: [0.39, 0.35, 0.61], color: "#a19d97"}
+  - {name: rim, shape: box, position: [0, 0, 0.61], size: [0.4, 0.36, 0.018], color: "#333133"}
+  - {name: lid, shape: box, position: [0, 0, 0.628], size: [0.4, 0.36, 0.03], color: "#c8c6c0"}

@@ -1,32 +1,10 @@
 name: coffee_table
 parts:
-  - name: front_left_leg
-    shape: box
-    position: [-0.62, -0.2, 0]
-    size: [0.08, 0.08, 0.35]
-    color: "#875134"
-
-  - name: back_left_leg
-    shape: box
-    position: [-0.62, 0.2, 0]
-    size: [0.08, 0.08, 0.35]
-    color: "#875134"
-
-  - name: front_right_leg
-    shape: box
-    position: [0.62, -0.2, 0]
-    size: [0.08, 0.08, 0.35]
-    color: "#875134"
-
-  - name: back_right_leg
-    shape: box
-    position: [0.62, 0.2, 0]
-    size: [0.08, 0.08, 0.35]
-    color: "#875134"
-
-  - name: top
-    shape: box
-    position: [0, 0, 0.35]
-    size: [1.42, 0.58, 0.08]
-    color: "#d78746"
-    supports_clutter: top
+  - {name: front_left_leg, shape: box, position: [-0.62, -0.2, 0], size: [0.05, 0.05, 0.16], color: "#342823"}
+  - {name: back_left_leg, shape: box, position: [-0.62, 0.2, 0], size: [0.05, 0.05, 0.16], color: "#342823"}
+  - {name: front_right_leg, shape: box, position: [0.62, -0.2, 0], size: [0.05, 0.05, 0.16], color: "#342823"}
+  - {name: back_right_leg, shape: box, position: [0.62, 0.2, 0], size: [0.05, 0.05, 0.16], color: "#342823"}
+  - {name: shelf, shape: box, position: [0, 0, 0.16], size: [1.42, 0.58, 0.04], color: "#523526"}
+  - {name: chest, shape: box, position: [0.23, 0, 0.2], size: [0.96, 0.58, 0.19], color: "#714931", paint: walnut}
+  - {name: side, shape: box, position: [-0.69, 0, 0.2], size: [0.04, 0.58, 0.19], color: "#5f412e"}
+  - {name: top, shape: box, position: [0, 0, 0.39], size: [1.42, 0.58, 0.04], color: "#7b5037", supports_clutter: top}

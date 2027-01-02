@@ -1,0 +1,18 @@
+name: range
+parts:
+  - {name: oven, shape: box, position: [0, 0, 0], size: [0.79, 0.65, 0.89], color: "#bcb6ad"}
+  - {name: oven_glass, shape: box, position: [0, -0.335, 0.22], size: [0.68, 0.02, 0.47], color: "#212022"}
+  - {name: bar, shape: box, position: [0, -0.35, 0.74], size: [0.75, 0.05, 0.055], color: "#28272a"}
+  - {name: cooktop, shape: box, position: [0, 0, 0.89], size: [0.79, 0.65, 0.03], color: "#171718", paint: burners}
+  - {name: controls, shape: box, position: [0, 0.28, 0.92], size: [0.79, 0.09, 0.17], color: "#c9c4bc"}
+  - {name: display, shape: box, position: [0, 0.225, 0.97], size: [0.28, 0.02, 0.08], color: "#292c2a"}
+  - {name: saucepan, shape: box, position: [-0.19, -0.15, 0.92], size: [0.23, 0.23, 0.13], color: "#9d9992"}
+  - {name: pot_interior, shape: box, position: [-0.19, -0.15, 1.05], size: [0.2, 0.2, 0.01], color: "#2f2d30"}
+  - {name: frying_pan, shape: box, position: [0.19, 0.11, 0.92], size: [0.24, 0.24, 0.055], color: "#252326"}
+  - {name: pan_handle, shape: box, position: [0.19, -0.12, 0.94], size: [0.04, 0.22, 0.032], color: "#131317"}
+
+  - {name: hood_microwave, shape: box, position: [0, 0.12, 1.47], size: [0.79, 0.41, 0.39], color: "#c1bdb6"}
+  - {name: window, shape: box, position: [-0.08, -0.095, 1.53], size: [0.55, 0.02, 0.27], color: "#222127"}
+  - {name: keypad, shape: box, position: [0.3, -0.095, 1.53], size: [0.13, 0.02, 0.27], color: "#323137", paint: grille}
+  - {name: cupboard, shape: box, position: [0, 0.145, 1.86], size: [0.79, 0.36, 0.49], color: "#f8f7f1", paint: shaker}
+  - {name: pull, shape: box, position: [0, -0.05, 1.9], size: [0.2, 0.03, 0.025], color: "#8b887f"}

@@ -49,26 +49,29 @@ Generator generator(Node asset) {
     asset.fields({"name","generator","parameters","collision"});
     if (asset["collision"].text() != "bounding_box") asset["collision"].fail("expected bounding_box");
     Generator result;
-    result.tied = asset["generator"].choice<bool>({{"tied_bag",true},{"litter",false}});
+    using Kind = Generator::Kind;
+    result.kind = asset["generator"].choice<Kind>({{"tied_bag",Kind::bag},{"litter",Kind::litter},
+                                                   {"laundry",Kind::laundry}});
     const auto params = asset["parameters"];
     result.colors = palette(params["color"]);
-    if (result.tied) {
+    if (result.kind == Kind::bag) {
         params.fields({"color","folds"});
         if (auto folds = params.find("folds")) {
             const double n = folds.number();
             if (n < 3 || n > 64 || std::floor(n) != n) folds.fail("expected 3 to 64 folds");
             result.folds = int(n);
         }
-    } else {
+    } else if (result.kind == Kind::litter) {
         params.fields({"color","labels"});
         result.labels = palette(params["labels"]);
-    }
+    } else params.fields({"color"});
     return result;
 }
 
 struct Part {
     Vec3 base, size;
     Finish finish;
+    double tilt;
 };
 
 struct Asset {
@@ -85,17 +88,23 @@ Asset readAsset(const fs::path& directory, const std::string& name) {
     root.fields({"name","parts"});
     Asset asset;
     for (auto part : root["parts"].items()) {
-        part.fields({"name","shape","position","size","color","paint","supports_clutter"});
+        part.fields({"name","shape","position","size","color","paint","supports_clutter","tilt"});
         if (part["shape"].text() != "box") part["shape"].fail("expected box");
         Finish finish{color(part["color"])};
         if (auto paint = part.find("paint"))
             finish.detail = paint.choice<Detail>({{"solid",Detail::plain},{"monitor",Detail::monitor},
                 {"keyboard",Detail::keyboard},{"piano_keys",Detail::piano},{"burners",Detail::burners},
                 {"basin",Detail::basin},{"bowl",Detail::bowl},{"quilt",Detail::quilt},
-                {"grille",Detail::grille},{"walnut",Detail::walnut}});
+                {"grille",Detail::grille},{"walnut",Detail::walnut},{"granite",Detail::granite},
+                {"shaker",Detail::shaker},{"mirror",Detail::mirror},{"pizza",Detail::pizza},
+                {"sink",Detail::sink}});
         if (auto support = part.find("supports_clutter"))
             finish.support = support.choice<Support>({{"none",Support::none},{"top",Support::top},{"rim",Support::rim}});
-        asset.parts.push_back({position(part["position"]),dimensions(part["size"]),finish});
+        const auto tilt = part.find("tilt");
+        const double angle = tilt ? tilt.number()*sim::pi/180 : 0;
+        if (angle != 0 && finish.support != Support::none)
+            tilt.fail("clutter requires a horizontal surface");
+        asset.parts.push_back({position(part["position"]),dimensions(part["size"]),finish,angle});
     }
     if (asset.parts.empty()) root.fail("expected at least one part");
     return asset;
@@ -152,7 +161,9 @@ void decoration(Node node, const RoomIds& rooms, std::vector<RoomPaint>& paint) 
     const auto pattern = node["paint"].choice<D>({{"rug",D::rug},{"runner",D::runner},{"mirror",D::mirror},
         {"window",D::window},{"landscape",D::landscape},{"calendar",D::calendar},{"planet",D::planet},{"sailboat",D::sailboat},
         {"entry_door",D::entryDoor},{"abstract",D::abstract},{"curtains",D::curtains},
-        {"television",D::television},{"lit_mirror",D::litMirror}});
+        {"television",D::television},{"lit_mirror",D::litMirror},{"carpet",D::carpet},
+        {"blinds",D::blinds},{"panel_door",D::panelDoor},{"closet",D::closet},
+        {"louver_door",D::louverDoor},{"towel_bar",D::towelBar}});
     const auto p = node["position"].items(2), s = node["size"].items(2);
     paint[room].decorations.push_back({pattern,axis,sign,p[0].number(),p[1].number(),s[0].positive(),s[1].positive()});
 }
@@ -208,7 +219,8 @@ std::vector<RoomPaint> floorPlan(Node scene, IndoorLayout& layout, ApartmentTras
 
         RoomPaint room;
         room.floor = node["floor"].choice<FloorPaint>({{"wood_planks",FloorPaint::wood},
-            {"pale_oak",FloorPaint::paleOak},{"tiles",FloorPaint::tiles},{"hex_tiles",FloorPaint::hexTiles}});
+            {"pale_oak",FloorPaint::paleOak},{"tiles",FloorPaint::tiles},{"hex_tiles",FloorPaint::hexTiles},
+            {"carpet",FloorPaint::carpet}});
         if (auto tile = node.find("tile_size")) {
             if (room.floor != FloorPaint::tiles && room.floor != FloorPaint::hexTiles)
                 tile.fail("tile_size requires a tiled floor");
@@ -280,8 +292,9 @@ Map indoorMap(Scenario scenario, ApartmentTrash trash, const char* sceneFile) {
             map.indoor.furniture.push_back({displayName(reference.text()),origin,map.obstacles.size(),asset.parts.size(),degrees});
             for (const auto& part : asset.parts) {
                 sim::Box box{origin+turn.rotate(part.base),part.size/2};
-                box.orientation = turn;
-                box.center.z += box.half.z;
+                // Tilt about the part's bottom edge before turning the whole object.
+                box.orientation = turn * sim::Quat::axisAngle({1,0,0},part.tilt);
+                box.center += box.orientation.rotate({0,0,box.half.z});
                 map.obstacles.push_back(box);
                 finishes.push_back(part.finish);
             }
@@ -290,7 +303,8 @@ Map indoorMap(Scenario scenario, ApartmentTrash trash, const char* sceneFile) {
     auto scatter = [&](const std::string& name, Node reference) {
         const auto& asset = load(name,reference);
         if (!asset.generator) reference.fail("clutter requires a generated asset");
-        auto& slot = asset.generator->tied ? clutter.bag : clutter.litter;
+        if (asset.generator->kind == Generator::Kind::laundry) reference.fail("place laundry under objects");
+        auto& slot = asset.generator->kind == Generator::Kind::bag ? clutter.bag : clutter.litter;
         if (slot) reference.fail("duplicate clutter generator");
         slot = asset.generator;
     };

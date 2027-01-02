@@ -1,21 +1,6 @@
 name: sink
 parts:
-  - name: sink
-    shape: box
-    position: [0, 0, 0]
-    size: [0.87, 0.61, 0.035]
-    color: "#f8fbff"
-    paint: basin
-    supports_clutter: rim
-
-  - name: faucet
-    shape: box
-    position: [0, 0.34, 0]
-    size: [0.07, 0.07, 0.28]
-    color: "#253348"
-
-  - name: spout
-    shape: box
-    position: [0, 0.23, 0.28]
-    size: [0.07, 0.29, 0.055]
-    color: "#253348"
+  - {name: sink, shape: box, position: [0, -0.04, 0], size: [0.69, 0.44, 0.02], color: "#aaa8a4", paint: sink, supports_clutter: rim}
+  - {name: faucet, shape: box, position: [0, 0.26, 0], size: [0.044, 0.044, 0.31], color: "#a4a29c"}
+  - {name: spout, shape: box, position: [0, 0.15, 0.31], size: [0.044, 0.264, 0.044], color: "#c0bdb5"}
+  - {name: nozzle, shape: box, position: [0, 0.045, 0.22], size: [0.055, 0.055, 0.09], color: "#93928d"}

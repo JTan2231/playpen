@@ -1,20 +1,8 @@
 name: piano
 parts:
-  - name: left_leg
-    shape: box
-    position: [-0.66, 0, 0]
-    size: [0.09, 0.44, 0.76]
-    color: "#253348"
-
-  - name: right_leg
-    shape: box
-    position: [0.66, 0, 0]
-    size: [0.09, 0.44, 0.76]
-    color: "#253348"
-
-  - name: keyboard
-    shape: box
-    position: [0, 0, 0.76]
-    size: [1.6, 0.5, 0.12]
-    color: "#253348"
-    paint: piano_keys
+  - {name: left_leg, shape: box, position: [-0.5, 0, 0], size: [0.04, 0.045, 0.71], color: "#202024"}
+  - {name: right_leg, shape: box, position: [0.5, 0, 0], size: [0.04, 0.045, 0.71], color: "#202024"}
+  - {name: left_foot, shape: box, position: [-0.5, 0, 0], size: [0.045, 0.45, 0.04], color: "#161518"}
+  - {name: right_foot, shape: box, position: [0.5, 0, 0], size: [0.045, 0.45, 0.04], color: "#161518"}
+  - {name: keyboard, shape: box, position: [0, 0, 0.71], size: [1.5, 0.39, 0.11], color: "#151518", paint: piano_keys}
+  - {name: pedal, shape: box, position: [0, -0.14, 0], size: [0.075, 0.2, 0.04], color: "#373634"}

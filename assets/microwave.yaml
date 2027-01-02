@@ -1,0 +1,5 @@
+name: microwave
+parts:
+  - {name: body, shape: box, position: [0, 0, 0], size: [0.55, 0.41, 0.3], color: "#1a191c", supports_clutter: top}
+  - {name: window, shape: box, position: [-0.065, -0.215, 0.045], size: [0.36, 0.02, 0.21], color: "#353337"}
+  - {name: keypad, shape: box, position: [0.205, -0.215, 0.035], size: [0.095, 0.02, 0.23], color: "#4b4a4e", paint: grille}

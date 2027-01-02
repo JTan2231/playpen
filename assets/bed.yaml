@@ -1,34 +1,8 @@
 name: bed
 parts:
-  - name: frame
-    shape: box
-    position: [0, 0, 0]
-    size: [1.98, 2.24, 0.32]
-    color: "#875134"
-
-  - name: headboard
-    shape: box
-    position: [0, 1.2, 0]
-    size: [2.06, 0.16, 1.04]
-    color: "#875134"
-
-  - name: mattress
-    shape: box
-    position: [0, 0, 0.32]
-    size: [1.96, 2.24, 0.24]
-    color: "#fff3db"
-    supports_clutter: top
-
-  - name: quilt
-    shape: box
-    position: [0, -0.37, 0.56]
-    size: [2, 1.5, 0.12]
-    color: "#5073a3"
-    supports_clutter: top
-
-  - name: fold
-    shape: box
-    position: [0, 0.26, 0.68]
-    size: [2, 0.24, 0.05]
-    color: "#69bcad"
-    supports_clutter: top
+  - {name: foot_left, shape: box, position: [-0.62, -0.87, 0], size: [0.08, 0.08, 0.14], color: "#ad7748"}
+  - {name: foot_right, shape: box, position: [0.62, -0.87, 0], size: [0.08, 0.08, 0.14], color: "#ad7748"}
+  - {name: rear_support, shape: box, position: [0, 0.88, 0], size: [1.32, 0.08, 0.14], color: "#ad7748"}
+  - {name: platform, shape: box, position: [0, 0, 0.14], size: [1.54, 2.1, 0.05], color: "#d9a364"}
+  - {name: mattress, shape: box, position: [0, 0, 0.19], size: [1.46, 2.02, 0.14], color: "#e6cc99", supports_clutter: top}
+  - {name: pillow, shape: box, position: [0.21, 0.73, 0.33], size: [0.7, 0.43, 0.12], color: "#d9b57d"}

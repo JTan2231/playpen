@@ -1,0 +1,5 @@
+name: pizza_boxes
+parts:
+  - {name: bottom, shape: box, position: [0, 0, 0], size: [0.38, 0.38, 0.05], color: "#ddcdae"}
+  - {name: middle, shape: box, position: [0.015, 0.01, 0.05], size: [0.35, 0.35, 0.05], color: "#852a2b"}
+  - {name: top, shape: box, position: [-0.01, -0.01, 0.1], size: [0.36, 0.36, 0.05], color: "#f3ebdc", paint: pizza, supports_clutter: top}

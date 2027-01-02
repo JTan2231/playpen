@@ -1,19 +1,7 @@
 name: refrigerator
 parts:
-  - name: body
-    shape: box
-    position: [0, 0, 0]
-    size: [0.88, 0.86, 1.94]
-    color: "#c4d1d6"
-
-  - name: divider
-    shape: box
-    position: [0, -0.45, 1.31]
-    size: [0.87, 0.04, 0.045]
-    color: "#253348"
-
-  - name: handle
-    shape: box
-    position: [-0.31, -0.46, 0.71]
-    size: [0.05, 0.06, 0.46]
-    color: "#253348"
+  - {name: shell, shape: box, position: [0, 0.04, 0], size: [0.84, 0.72, 1.84], color: "#222127"}
+  - {name: door, shape: box, position: [0, -0.36, 0.04], size: [0.84, 0.08, 1.18], color: "#c3bdb4"}
+  - {name: freezer, shape: box, position: [0, -0.36, 1.24], size: [0.84, 0.08, 0.6], color: "#cac5bb"}
+  - {name: handle, shape: box, position: [0.35, -0.43, 0.55], size: [0.045, 0.06, 0.64], color: "#1c1b1d"}
+  - {name: freezer_handle, shape: box, position: [0.35, -0.43, 1.27], size: [0.045, 0.06, 0.44], color: "#1c1b1d"}

@@ -1,0 +1,6 @@
+name: dishes
+parts:
+  - {name: plate, shape: box, position: [0.06, 0, 0], size: [0.23, 0.23, 0.028], color: "#303442"}
+  - {name: napkin, shape: box, position: [0.035, -0.02, 0.028], size: [0.14, 0.13, 0.012], color: "#fffdf6"}
+  - {name: mug, shape: box, position: [-0.12, -0.04, 0], size: [0.09, 0.09, 0.11], color: "#efebe5"}
+  - {name: coffee, shape: box, position: [-0.12, -0.04, 0.11], size: [0.072, 0.072, 0.005], color: "#583522"}

@@ -15,7 +15,7 @@ using sim::Quat;
 constexpr double maxClutterHeight = 1.4; // Keep scattered piles below the survey flight path.
 constexpr Color ink = 0x253348, cream = 0xfff3db, gold = 0xffb341;
 
-// Exposed horizontal rectangles, in metres. The fixed furniture is axis aligned.
+// Exposed horizontal rectangles, in metres. Only level parts can support clutter.
 struct Surface {
     Vec3 lo, hi;
     double priority = 0;
@@ -207,6 +207,30 @@ struct Piles {
         }
     }
 
+    // Drape successive garments toward different corners of the pile.
+    void laundry(const Ring& edge, Vec3 peak, double h, const std::vector<Color>& colors) {
+        const int start = rng()%8;
+        for (int layer = 0; layer < 3; ++layer) {
+            const Color cloth = pick(colors);
+            const auto corner = edge[(start+3*layer)%8];
+            const Vec3 center = peak+(corner-peak)*0.55;
+            Ring hem, folds, top;
+            for (int i = 0; i < 8; ++i) {
+                const Vec3 reach = edge[i]-center;
+                const double radius = 1-layer*random(0.07,0.29);
+                hem[i] = center + reach*radius;
+                folds[i] = center + reach*(radius*random(0.66,1));
+                top[i] = center + reach*(radius*random(0.22,0.75));
+                hem[i].z += h*layer*random(0,0.21);
+                folds[i].z += h*(0.23*layer+random(0.05,0.27));
+                top[i].z += h*(0.25*layer+random(0.18,0.5));
+            }
+            band(hem,folds,mix(cloth,ink,0.18));
+            band(folds,top,cloth);
+            cap(top,center+Vec3{0,0,h*(0.25*layer+0.36)},cloth);
+        }
+    }
+
     // Interpolate the highest triangle under a new piece of litter.
     double pileHeight(std::size_t first, Vec3 center) const {
         for (auto j = first; j < mesh.faces.size(); ++j) {
@@ -255,17 +279,20 @@ struct Piles {
 
         const double width = std::min(w,d), ceiling = placed ? p.z+size.z : maxClutterHeight;
         const Generator& generator = placed ? *placed : choose(width);
+        const bool tied = generator.kind == Generator::Kind::bag;
         const Color color = pick(generator.colors);
         const double h = placed ? size.z : std::min(ceiling-p.z,
-            width*(generator.tied ? random(0.72,1.30) : random(0.10,0.34)));
+            width*(tied ? random(0.72,1.30) : random(0.10,0.34)));
         const Vec3 peak = p + Vec3{w*random(-0.18,0.18),d*random(-0.18,0.18),0};
         const auto first = mesh.faces.size();
-        if (generator.tied) bag(edge,peak,h,color,generator.folds);
+        if (tied) bag(edge,peak,h,color,generator.folds);
+        else if (generator.kind == Generator::Kind::laundry) laundry(edge,peak,h,generator.colors);
         else paperScraps(edge,peak,h,color,generator.colors);
 
         // Loose packaging sits partly buried in the folds. Keep it inside
         // the same outline so the overlap never counts twice toward coverage.
-        const int count = generator.tied || width < 0.12 ? 0 : int(random(0.2,1.6)+area*random(5,15));
+        const int count = generator.kind != Generator::Kind::litter || width < 0.12 ? 0 :
+                          int(random(0.2,1.6)+area*random(5,15));
         for (int i = 0; i < count; ++i) {
             const double x = random(-0.26,0.26)*(w > d ? 1 : 0.5);
             const double y = random(-0.26,0.26)*(w > d ? 0.5 : 1);

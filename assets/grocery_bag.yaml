@@ -1,0 +1,6 @@
+name: grocery_bag
+generator: tied_bag
+parameters:
+  color: ["#eae7df", "#c9baaa", "#b78960", "#cca078"]
+  folds: 11
+collision: bounding_box

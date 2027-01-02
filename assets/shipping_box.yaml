@@ -1,0 +1,6 @@
+name: shipping_box
+parts:
+  - {name: carton, shape: box, position: [0, 0, 0], size: [0.48, 0.38, 0.359], color: "#ac8059", supports_clutter: top}
+  - {name: tape, shape: box, position: [0, 0, 0.359], size: [0.48, 0.055, 0.001], color: "#c79d6e"}
+  - {name: label, shape: box, position: [-0.07, -0.191, 0.14], size: [0.15, 0.002, 0.11], color: "#eee9df"}
+  - {name: barcode, shape: box, position: [-0.07, -0.193, 0.21], size: [0.11, 0.002, 0.017], color: "#423835"}

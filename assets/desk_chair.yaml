@@ -1,26 +1,15 @@
 name: desk_chair
 parts:
-  - name: base
-    shape: box
-    position: [0, 0, 0]
-    size: [0.54, 0.46, 0.06]
-    color: "#253348"
-
-  - name: post
-    shape: box
-    position: [0, 0, 0.06]
-    size: [0.1, 0.1, 0.36]
-    color: "#253348"
-
-  - name: seat
-    shape: box
-    position: [0, 0, 0.42]
-    size: [0.62, 0.56, 0.12]
-    color: "#5073a3"
-    supports_clutter: top
-
-  - name: back
-    shape: box
-    position: [0, -0.22, 0.54]
-    size: [0.62, 0.12, 0.54]
-    color: "#253348"
+  - {name: base, shape: box, position: [0, 0, 0.035], size: [0.68, 0.06, 0.045], color: "#262429"}
+  - {name: crossbar, shape: box, position: [0, 0, 0.035], size: [0.06, 0.68, 0.045], color: "#262429"}
+  - {name: left_wheel, shape: box, position: [-0.32, 0, 0], size: [0.04, 0.06, 0.035], color: "#141317"}
+  - {name: right_wheel, shape: box, position: [0.32, 0, 0], size: [0.04, 0.06, 0.035], color: "#141317"}
+  - {name: front_wheel, shape: box, position: [0, 0.32, 0], size: [0.06, 0.04, 0.035], color: "#141317"}
+  - {name: back_wheel, shape: box, position: [0, -0.32, 0], size: [0.06, 0.04, 0.035], color: "#141317"}
+  - {name: post, shape: box, position: [0, 0, 0.08], size: [0.08, 0.08, 0.34], color: "#282629"}
+  - {name: seat, shape: box, position: [0, 0, 0.42], size: [0.56, 0.52, 0.1], color: "#222428", supports_clutter: top}
+  - {name: mesh_back, shape: box, position: [0, -0.23, 0.52], size: [0.53, 0.056, 0.68], tilt: 8, color: "#161619", paint: grille}
+  - {name: left_support, shape: box, position: [-0.3, 0, 0.44], size: [0.04, 0.06, 0.23], color: "#17171b"}
+  - {name: right_support, shape: box, position: [0.3, 0, 0.44], size: [0.04, 0.06, 0.23], color: "#17171b"}
+  - {name: left_arm, shape: box, position: [-0.3, 0, 0.67], size: [0.08, 0.29, 0.05], color: "#303035"}
+  - {name: right_arm, shape: box, position: [0.3, 0, 0.67], size: [0.08, 0.29, 0.05], color: "#303035"}

@@ -1,0 +1,5 @@
+name: dishwasher
+parts:
+  - {name: body, shape: box, position: [0, 0, 0], size: [0.79, 0.62, 0.86], color: "#beb9b0"}
+  - {name: controls, shape: box, position: [0, -0.32, 0.73], size: [0.79, 0.02, 0.13], color: "#222124"}
+  - {name: latch, shape: box, position: [0, -0.34, 0.78], size: [0.25, 0.02, 0.04], color: "#444348"}

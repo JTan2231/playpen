@@ -1,14 +1,7 @@
 name: monitor
 parts:
-  - name: stand
-    shape: box
-    position: [0, 0, 0]
-    size: [0.11, 0.1, 0.13]
-    color: "#253348"
-
-  - name: display
-    shape: box
-    position: [0, 0, 0.13]
-    size: [0.89, 0.07, 0.5]
-    color: "#253348"
-    paint: monitor
+  - {name: base, shape: box, position: [0, 0, 0], size: [0.28, 0.18, 0.018], color: "#aaa7a2"}
+  - {name: stand, shape: box, position: [0, 0, 0.018], size: [0.09, 0.07, 0.142], color: "#aca9a4"}
+  - {name: display, shape: box, position: [0, 0, 0.16], size: [0.72, 0.05, 0.42], color: "#1b1b1f", paint: monitor}
+  - {name: webcam, shape: box, position: [0, 0, 0.58], size: [0.09, 0.055, 0.05], color: "#868480"}
+  - {name: lens, shape: box, position: [0, -0.03, 0.595], size: [0.022, 0.01, 0.022], color: "#16181a"}

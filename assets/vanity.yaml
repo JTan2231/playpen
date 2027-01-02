@@ -1,15 +1,13 @@
 name: vanity
 parts:
-  - name: base
-    shape: box
-    position: [0, 0, 0]
-    size: [0.8, 0.68, 0.83]
-    color: "#318588"
-
-  - name: sink
-    shape: box
-    position: [0, 0, 0.83]
-    size: [0.85, 0.74, 0.1]
-    color: "#f8fbff"
-    paint: basin
-    supports_clutter: rim
+  - {name: cabinet, shape: box, position: [0, 0.03, 0], size: [1.89, 0.58, 0.84], color: "#dedbd3"}
+  - {name: left_door, shape: box, position: [-0.705, -0.275, 0.09], size: [0.465, 0.03, 0.74], color: "#faf9f4", paint: shaker}
+  - {name: middle_left_door, shape: box, position: [-0.235, -0.275, 0.09], size: [0.465, 0.03, 0.74], color: "#faf9f4", paint: shaker}
+  - {name: middle_right_door, shape: box, position: [0.235, -0.275, 0.09], size: [0.465, 0.03, 0.74], color: "#faf9f4", paint: shaker}
+  - {name: right_door, shape: box, position: [0.705, -0.275, 0.09], size: [0.465, 0.03, 0.74], color: "#faf9f4", paint: shaker}
+  - {name: counter, shape: box, position: [0, 0, 0.84], size: [1.92, 0.66, 0.06], color: "#d5d0c5", paint: granite, supports_clutter: top}
+  - {name: backsplash, shape: box, position: [0, 0.31, 0.9], size: [1.92, 0.04, 0.1], color: "#d5d0c5", paint: granite}
+  - {name: sink, shape: box, position: [0.47, -0.04, 0.9], size: [0.54, 0.44, 0.01], color: "#f7f1e4", paint: sink, supports_clutter: rim}
+  - {name: faucet, shape: box, position: [0.47, 0.235, 0.9], size: [0.06, 0.06, 0.13], color: "#999fa1"}
+  - {name: spout, shape: box, position: [0.47, 0.165, 1.03], size: [0.06, 0.2, 0.035], color: "#c7ccca"}
+  - {name: mirror, shape: box, position: [0.2, 0.315, 1.11], size: [1.4, 0.04, 1.06], color: "#393738", paint: mirror}

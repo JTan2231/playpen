@@ -1,0 +1,5 @@
+name: spare_mattress
+parts:
+  # The mattress rests against the wall with the box spring leaning on it.
+  - {name: mattress, shape: box, position: [0, 0, 0.013], size: [1.48, 0.24, 1.95], tilt: 6, color: "#cbb995", paint: quilt}
+  - {name: box_spring, shape: box, position: [-0.12, 0.631, 0.03], size: [1.5, 0.19, 2], tilt: 18, color: "#464346"}

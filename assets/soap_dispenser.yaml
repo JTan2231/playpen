@@ -1,0 +1,5 @@
+name: soap_dispenser
+parts:
+  - {name: bottle, shape: box, position: [0, 0, 0], size: [0.08, 0.06, 0.16], color: "#f4f4ea"}
+  - {name: collar, shape: box, position: [0, 0, 0.16], size: [0.04, 0.04, 0.03], color: "#2659a9"}
+  - {name: pump, shape: box, position: [-0.02, 0, 0.19], size: [0.07, 0.025, 0.02], color: "#fbfbf5"}

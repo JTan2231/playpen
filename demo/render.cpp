@@ -63,10 +63,13 @@ void paintedBox(Raster& r, const Scene& scene, std::size_t i, Color base) {
 // Only visit the projected footprint plus its penumbra. Work in the box's
 // local axes so the footprint rotates while the light stays fixed.
 void floorShadow(Raster& r, const Box& box) {
-    const auto h = box.half;
-    const auto right = box.orientation.inverseRotate({ca,sa,0});
-    const auto down = box.orientation.inverseRotate({sa,-ca,0});
-    const auto offset = box.orientation.inverseRotate({0.44*h.z,0.3*h.z,0});
+    // A leaning part also projects some of its height onto the floor.
+    const bool tilted = box.orientation.v.x != 0 || box.orientation.v.y != 0;
+    const auto h = tilted ? box.bounds() : box.half;
+    const auto turn = tilted ? Quat{} : box.orientation;
+    const auto right = turn.inverseRotate({ca,sa,0});
+    const auto down = turn.inverseRotate({sa,-ca,0});
+    const auto offset = turn.inverseRotate({0.44*h.z,0.3*h.z,0});
     const auto p = r.project({box.center.x,box.center.y,0});
     const double scale = 2*r.scale;
     const double dx = h.x + 2*std::abs(offset.x) + 1./6;

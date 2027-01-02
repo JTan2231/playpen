@@ -1,0 +1,5 @@
+name: laundry
+generator: laundry
+parameters:
+  color: ["#14151b", "#24242b", "#202b3e", "#343437", "#5a5b62", "#b9b6ae", "#e3e6ee", "#64809e", "#d5d2cc", "#ebe6db", "#263b33"]
+collision: bounding_box

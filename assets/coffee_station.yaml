@@ -1,0 +1,19 @@
+name: coffee_station
+parts:
+  - {name: front_left, shape: box, position: [-0.6, -0.29, 0], size: [0.04, 0.04, 0.7], color: "#4a4947"}
+  - {name: rear_left, shape: box, position: [-0.6, 0.29, 0], size: [0.04, 0.04, 0.7], color: "#4a4947"}
+  - {name: front_right, shape: box, position: [0.6, -0.29, 0], size: [0.04, 0.04, 0.7], color: "#4a4947"}
+  - {name: rear_right, shape: box, position: [0.6, 0.29, 0], size: [0.04, 0.04, 0.7], color: "#4a4947"}
+  - {name: folding_table, shape: box, position: [0, 0, 0.7], size: [1.52, 0.73, 0.04], color: "#efece6", supports_clutter: top}
+
+  - {name: hotplate, shape: box, position: [-0.51, 0.115, 0.74], size: [0.29, 0.36, 0.04], color: "#202024"}
+  - {name: reservoir, shape: box, position: [-0.51, 0.23, 0.78], size: [0.27, 0.13, 0.33], color: "#5e6063"}
+  - {name: carafe, shape: box, position: [-0.51, 0.045, 0.78], size: [0.17, 0.18, 0.16], color: "#635a4b"}
+  - {name: handle, shape: box, position: [-0.618, 0.045, 0.82], size: [0.046, 0.04, 0.115], color: "#19191c"}
+  - {name: basket, shape: box, position: [-0.51, 0.045, 0.94], size: [0.21, 0.22, 0.11], color: "#16161a"}
+  - {name: trim, shape: box, position: [-0.51, 0.045, 1.05], size: [0.29, 0.24, 0.06], color: "#b5b3aa"}
+  - {name: lid, shape: box, position: [-0.51, 0.115, 1.11], size: [0.29, 0.36, 0.025], color: "#19181b"}
+  - {name: beans, shape: box, position: [-0.23, 0.23, 0.74], size: [0.16, 0.1, 0.28], color: "#282327"}
+  - {name: label, shape: box, position: [-0.23, 0.178, 0.77], size: [0.16, 0.004, 0.06], color: "#9d3233"}
+  - {name: filters, shape: box, position: [0.48, 0.13, 0.74], size: [0.27, 0.22, 0.2], color: "#decbb9"}
+  - {name: open_lid, shape: box, position: [0.48, 0.23, 0.94], size: [0.27, 0.01, 0.155], color: "#b28d6d", tilt: -26}

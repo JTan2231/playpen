@@ -1,14 +1,7 @@
 name: piano_bench
 parts:
-  - name: base
-    shape: box
-    position: [0, 0, 0]
-    size: [0.48, 0.29, 0.38]
-    color: "#875134"
-
-  - name: seat
-    shape: box
-    position: [0, 0, 0.38]
-    size: [0.74, 0.36, 0.09]
-    color: "#253348"
-    supports_clutter: top
+  - {name: front_legs, shape: box, position: [0, -0.12, 0.01], size: [0.04, 0.036, 0.45], tilt: -32, color: "#202024"}
+  - {name: back_legs, shape: box, position: [0, 0.12, 0.01], size: [0.04, 0.036, 0.45], tilt: 32, color: "#202024"}
+  - {name: front_foot, shape: box, position: [0, -0.12, 0], size: [0.44, 0.04, 0.036], color: "#161518"}
+  - {name: back_foot, shape: box, position: [0, 0.12, 0], size: [0.44, 0.04, 0.036], color: "#161518"}
+  - {name: seat, shape: box, position: [0, 0, 0.39], size: [0.56, 0.33, 0.08], color: "#26242a", supports_clutter: top}
